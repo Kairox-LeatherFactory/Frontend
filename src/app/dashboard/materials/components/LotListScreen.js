@@ -1,10 +1,11 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Loader2, ChevronRight, Trash2 } from 'lucide-react';
+import { Search, Loader2, ChevronRight, Trash2, Pencil } from 'lucide-react';
 import { useGetMaterialSpecQuery, useGetMaterialLotsQuery, useLazyGetMaterialLotsQuery, useLazyGetMaterialLotQuery, useRetireMaterialLotMutation }
  from '@/store/slices/materialApiSlice';
-import { errMsg, SelectableFilterCombobox,CATEGORY_SUBTYPES } from './shared';
+import { errMsg, MultiSelectFilterCombobox, CATEGORY_SUBTYPES } from './shared';
+import { Paginator } from '../../attendance/shared';
 
 import { LotDetail } from './LotDetailModal';
 export  function LotListScreen({showToast, canEdit, canAdjust, onReceive }) {
@@ -17,8 +18,51 @@ const [retireTargetLot, setRetireTargetLot] = useState(null);
     const [category, setCategory] = useState('LEATHER');
   const [subtype, setSubtype] = useState('');
 
-  const [filters, setFilters] = useState({ article: '', colour: '', thickness: '', size: '' });
+  const EMPTY_FILTERS = { article: [], colour: [], thickness: [], size: [] };
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [lots, setLots] = useState([]);
+  const [page, setPage] = useState(1);
+  const PER_PAGE = 10;
+
+  const lotDateOf = (l) => l?.created_at || l?.arrived_at || l?.material_added_date || l?.added_at || null;
+  const lotPriceOf = (l) => (
+    category === 'LEATHER'
+      ? (l?.dcm_price ?? l?.unit_price ?? l?.price ?? l?.rate ?? null)
+      : (l?.price ?? l?.unit_price ?? l?.rate ?? l?.dcm_price ?? null)
+  );
+
+  const filteredLots = useMemo(() => {
+    const matched = lots.filter((l) =>
+      Object.entries(filters).every(([key, selected]) => {
+        if (!Array.isArray(selected) || selected.length === 0) return true;
+        return selected.includes(String(l[key] ?? ''));
+      })
+    );
+    return [...matched].sort((a, b) => {
+      const dA = lotDateOf(a);
+      const dB = lotDateOf(b);
+      if (dA && dB) return new Date(dB) - new Date(dA);
+      if (dB) return 1;
+      if (dA) return -1;
+      return String(b?.barcode || b?.lot_id || '').localeCompare(String(a?.barcode || a?.lot_id || ''));
+    });
+  }, [lots, filters]);
+
+  const hasActiveFilters = useMemo(
+    () => Object.values(filters).some((arr) => Array.isArray(arr) && arr.length > 0),
+    [filters]
+  );
+
+  const totalPages = Math.max(1, Math.ceil(filteredLots.length / PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const pagedLots = useMemo(
+    () => filteredLots.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
+    [filteredLots, safePage]
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [filteredLots, category, subtype]);
 
   const [loading, setLoading] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
@@ -34,8 +78,9 @@ const availableLots = lotsRes?.lots || [];
       return Array.from(set).sort().map((a) => ({ value: a, label: a }));
     }
     if (field === 'colour') {
-      const filtered = filters.article
-        ? availableLots.filter((l) => l.article?.toLowerCase() === filters.article.toLowerCase())
+      const selectedArticles = filters.article || [];
+      const filtered = selectedArticles.length > 0
+        ? availableLots.filter((l) => selectedArticles.includes(l.article))
         : availableLots;
       const set = new Set(filtered.map((l) => l.colour).filter(Boolean));
       return Array.from(set).sort().map((c) => ({ value: c, label: c }));
@@ -55,18 +100,20 @@ const availableLots = lotsRes?.lots || [];
     if (!category) return;
     setLoading(true);
     try {
-      const params = { category, subtype: subtype || undefined, ...filters };
+      const params = { category, subtype: subtype || undefined };
       Object.keys(params).forEach((k) => { if (!params[k]) delete params[k]; });
       const res = await triggerGetLots(params).unwrap();
       setLots(res.lots || []);
     } catch (e) { showToast(errMsg(e), 'error'); } finally { setLoading(false); }
-  }, [category, subtype, filters, showToast]);
+  }, [category, subtype, showToast]);
 
   useEffect(() => { load(); }, [category, subtype]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [detailLot, setDetailLot] = useState(null);
-  const openDetail = async (lotId) => {
+  const [detailStartEditing, setDetailStartEditing] = useState(false);
+  const openDetail = async (lotId, startEditing = false) => {
     setSelectedId(lotId);
+    setDetailStartEditing(Boolean(startEditing));
     try {
      const full = await triggerGetLot(lotId).unwrap();
       setDetailLot(full);
@@ -91,14 +138,14 @@ const availableLots = lotsRes?.lots || [];
           everything", Stock Hub is "check one spec". */}
       <div className="flex flex-wrap gap-2">
         {['LEATHER', 'LINING', 'ACCESSORY'].map((c) => (
-          <button key={c} onClick={() => { setCategory(c); setSubtype(''); setFilters({ article: '', colour: '', thickness: '', size: '' }); }}
+          <button key={c} onClick={() => { setCategory(c); setSubtype(''); setFilters(EMPTY_FILTERS); }}
             className={`h-9 px-4 rounded-full font-black text-xs uppercase transition-all ${category === c ? 'text-white shadow-sm' : 'text-slate-500 bg-white border'}`}
             style={category === c ? { background: '#c8834a' } : { borderColor: 'rgba(200,131,74,0.2)' }}>
             {c}
           </button>
         ))}
         {(CATEGORY_SUBTYPES[category] || []).map((s) => (
-          <button key={s} onClick={() => { setSubtype(subtype === s ? '' : s); setFilters({ article: '', colour: '', thickness: '', size: '' }); }}
+          <button key={s} onClick={() => { setSubtype(subtype === s ? '' : s); setFilters(EMPTY_FILTERS); }}
             className={`h-9 px-3 rounded-full font-bold text-[11px] transition-all ${subtype === s ? 'text-white' : 'text-slate-400 bg-slate-50'}`}
             style={subtype === s ? { background: '#a86022' } : {}}>
             {s}
@@ -107,21 +154,53 @@ const availableLots = lotsRes?.lots || [];
       </div>
 
       {spec && spec.filters.length > 0 && (
-        <div className="flex flex-wrap gap-2 items-center bg-slate-50 p-3 rounded-2xl border" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
-          <Search className="w-4 h-4 text-slate-400 shrink-0 ml-1" />
-          {spec.filters.map((f) => (
-            <SelectableFilterCombobox
-              key={f}
-              placeholder={`Search ${f === 'thickness' ? 'Thickness' : f === 'size' ? 'Size' : f[0].toUpperCase() + f.slice(1)}…`}
-              value={filters[f] || ''}
-              onChange={(val) => setFilters((p) => ({ ...p, [f]: val }))}
-              options={getFilterOptions(f)}
-              className="bg-white"
-            />
-          ))}
-          <button onClick={load} className="h-9 px-4 rounded-xl font-black text-xs uppercase text-white flex items-center gap-1.5 ml-auto shadow-xs hover:brightness-105 active:scale-[0.98] transition-all" style={{ background: '#c8834a' }}>
-            {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />} Search / Filter
-          </button>
+        <div className="space-y-2 bg-slate-50 p-3 rounded-2xl border" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
+          <div className="flex flex-wrap gap-2 items-center">
+            <Search className="w-4 h-4 text-slate-400 shrink-0 ml-1" />
+            {spec.filters.map((f) => (
+              <MultiSelectFilterCombobox
+                key={f}
+                placeholder={`Filter ${f === 'thickness' ? 'Thickness' : f === 'size' ? 'Size' : f[0].toUpperCase() + f.slice(1)}…`}
+                values={filters[f] || []}
+                onChange={(vals) => setFilters((p) => ({ ...p, [f]: vals }))}
+                options={getFilterOptions(f)}
+                className="bg-white"
+              />
+            ))}
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => setFilters(EMPTY_FILTERS)}
+                className="h-9 px-3 rounded-xl font-black text-xs uppercase text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 transition-all cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+            <button onClick={load} className="h-9 px-4 rounded-xl font-black text-xs uppercase text-white flex items-center gap-1.5 ml-auto shadow-xs hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer" style={{ background: '#c8834a' }}>
+              {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />} Refresh
+            </button>
+          </div>
+          {hasActiveFilters && (
+            <div className="flex flex-wrap gap-1.5 pl-6">
+              {Object.entries(filters).flatMap(([key, vals]) =>
+                (vals || []).map((val) => (
+                  <span
+                    key={`${key}-${val}`}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-[#fff3e8] text-[#a86022] border border-[#c8834a]/30"
+                  >
+                    <span className="uppercase opacity-60">{key}:</span> {val}
+                    <button
+                      type="button"
+                      onClick={() => setFilters((p) => ({ ...p, [key]: p[key].filter((v) => v !== val) }))}
+                      className="hover:text-rose-600 cursor-pointer ml-0.5"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -136,11 +215,13 @@ const availableLots = lotsRes?.lots || [];
               {showSheets && <th className="p-3.5 text-right">Sheets</th>}
               <th className="p-3.5 text-right">Stocks</th>
               <th className="p-3.5 text-right">Ready to Use</th>
+              <th className="p-3.5 text-right">{category === 'LEATHER' ? 'DCM Price' : 'Price'}</th>
+              <th className="p-3.5">Date</th>
               <th className="p-3.5"></th>
             </tr>
           </thead>
           <tbody className="divide-y" style={{ borderColor: 'rgba(200,131,74,0.08)' }}>
-            {lots.map((l) => (
+            {pagedLots.map((l) => (
               <tr key={l.lot_id} onClick={() => openDetail(l.lot_id)} className={`cursor-pointer hover:bg-amber-50/40 transition-colors ${selectedId === l.lot_id ? 'bg-amber-50/60' : ''}`}>
                 <td className="p-3.5 font-mono font-bold text-slate-500 flex items-center gap-1.5">
                   {l.barcode}
@@ -164,8 +245,27 @@ const availableLots = lotsRes?.lots || [];
                     </span>
                   )}
                 </td>
+                <td className="p-3.5 text-right font-bold text-slate-700">
+                  {lotPriceOf(l) != null ? `₹${Number(lotPriceOf(l)).toLocaleString(undefined, { maximumFractionDigits: 2 })}` : '—'}
+                </td>
+                <td className="p-3.5 text-slate-500 font-medium whitespace-nowrap">
+                  {lotDateOf(l) ? new Date(lotDateOf(l)).toLocaleDateString('en-GB') : '—'}
+                </td>
                 <td className="p-3.5 text-right" onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center justify-end gap-1">
+                    {canEdit && l.is_active !== false && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openDetail(l.lot_id, true);
+                        }}
+                        title={`Edit ${l.barcode}`}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-[#a86022] hover:bg-amber-50 transition-colors cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-[#c8834a]" />
+                      </button>
+                    )}
                     {canAdjust && l.is_active !== false && (
                       <button
                         type="button"
@@ -191,19 +291,24 @@ const availableLots = lotsRes?.lots || [];
                 </td>
               </tr>
             ))}
-            {lots.length === 0 && !loading && (
+            {filteredLots.length === 0 && !loading && (
               <tr>
-                <td colSpan={showSheets ? 8 : 7} className="p-8 text-center text-xs font-bold text-slate-400">
+                <td colSpan={showSheets ? 10 : 9} className="p-8 text-center text-xs font-bold text-slate-400">
                   No materials found matching your filters.
                 </td>
               </tr>
             )}
           </tbody>
         </table>
+        {totalPages > 1 && (
+          <div className="px-4 py-3 border-t" style={{ borderColor: 'rgba(200,131,74,0.12)' }}>
+            <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={filteredLots.length} perPage={PER_PAGE} />
+          </div>
+        )}
       </div>
 
       {detailLot && (
-        <LotDetail lot={detailLot} onClose={() => setDetailLot(null)} showToast={showToast}
+        <LotDetail lot={detailLot} initialEditing={detailStartEditing} onClose={() => { setDetailLot(null); setDetailStartEditing(false); }} showToast={showToast}
           canEdit={canEdit} canAdjust={canAdjust}
           onReceive={onReceive ? (lot) => {
             setDetailLot(null);

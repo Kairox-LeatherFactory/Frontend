@@ -8,7 +8,7 @@ import {
 import SpotlightCard from '@/components/SpotlightCard';
 import AnimatedModal from '@/components/AnimatedModal';
 import { motion } from 'framer-motion';
-import { CameraScanner,normalizeRosterArray, Badge, AlertBanner } from './shared';
+import { CameraScanner, normalizeRosterArray, Badge, AlertBanner, Paginator } from './shared';
 import { 
   useGetAttendanceTodayQuery, 
   useScanCheckInMutation,
@@ -19,6 +19,8 @@ import {
 
 export default function FloorCommandView({ workers = [], isSecurity }) {
  const [search, setSearch] = useState('');
+ const [page, setPage] = useState(1);
+ const PER_PAGE = 10;
  const [selected, setSelected] = useState(new Set());
  const scanLockRef = useRef(false);
  const [actionLoading, setActionLoading] = useState(false);
@@ -179,9 +181,24 @@ const response = await scanCheckInApi(payload).unwrap();
    const q = search.trim().toLowerCase();
    if (!q) return list;
    return list.filter(
-     (w) => w?.name?.toLowerCase().includes(q) || String(w?.id || '').includes(q)
+     (w) =>
+       w?.name?.toLowerCase().includes(q) ||
+       String(w?.id || '').toLowerCase().includes(q) ||
+       String(w?.employee_barcode || '').toLowerCase().includes(q) ||
+       String(w?.phone || '').toLowerCase().includes(q)
    );
  }, [dailyWorkers, search]);
+
+ useEffect(() => {
+   setPage(1);
+ }, [search]);
+
+ const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
+ const safePage = Math.min(page, totalPages);
+ const pagedWorkers = useMemo(
+   () => filtered.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
+   [filtered, safePage]
+ );
 
  const toggleSelect = (id) =>
  setSelected((prev) => {
@@ -336,7 +353,7 @@ const result = type === 'check-in'
  </tr>
  </thead>
  <motion.tbody className="divide-y" style={{ divideColor: 'rgba(200,131,74,0.1)' }}>
- {filtered.map((w) => {
+ {pagedWorkers.map((w) => {
  const isSelected = selected.has(w.id);
  const isPieceRate = w.wage_type === 'piece_rate';
  return (
@@ -376,6 +393,7 @@ const result = type === 'check-in'
  </table>
  </div>
  )}
+ <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={filtered.length} perPage={PER_PAGE} />
  </SpotlightCard>
 
  {/* Diff result modal */}

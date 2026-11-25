@@ -1,9 +1,10 @@
 'use client';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Search, Zap, Send } from 'lucide-react';
 import { BRAND, inputCls, selectCls, fieldStyle } from '../_lib/constants';
 import { statusBadgeClass } from '../_lib/helpers';
+import { Paginator } from '../../attendance/shared';
 import ScreenSafeSelect from './ScreenSafeSelect';
 import BarcodeCanvas from './BarcodeCanvas';
 
@@ -38,6 +39,8 @@ export default function EmployeeGenerationTab({
   const [designationFilter, setDesignationFilter] = useState('ALL');
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const PER_PAGE = 12;
 
   // Track already generated employee IDs to mark as completed
   const generatedIds = useMemo(() => new Set(employeeGenerated.map((r) => r.size)), [employeeGenerated]);
@@ -52,6 +55,17 @@ export default function EmployeeGenerationTab({
     if (q) list = list.filter((e) => e.name.toLowerCase().includes(q) || e.empId.toLowerCase().includes(q));
     return list;
   }, [employees, designationFilter, search]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [designationFilter, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredEmployees.length / PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const pagedEmployees = useMemo(
+    () => filteredEmployees.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
+    [filteredEmployees, safePage]
+  );
 
   const totals = useMemo(() => ({
     ordered: employees.length,
@@ -160,7 +174,7 @@ export default function EmployeeGenerationTab({
           </div>
         ) : (
           <div className="grid gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))' }}>
-            {filteredEmployees.map((e) => {
+            {pagedEmployees.map((e) => {
               const isGenerated = generatedIds.has(e.empId);
               const isChecked = selectedIds.has(e.empId);
               return (
@@ -178,6 +192,11 @@ export default function EmployeeGenerationTab({
                 </label>
               );
             })}
+          </div>
+        )}
+        {!employeesLoading && !employeesError && totalPages > 1 && (
+          <div className="mt-4 pt-3 border-t" style={{ borderColor: BRAND.border }}>
+            <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={filteredEmployees.length} perPage={PER_PAGE} />
           </div>
         )}
       </div>

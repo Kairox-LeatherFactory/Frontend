@@ -1,4 +1,4 @@
-import { apiSlice } from './apiSlice';
+import { apiSlice, fetchAllEmployees } from './apiSlice';
 
 export const adminApiSlice = apiSlice.injectEndpoints({
   endpoints: (builder) => ({
@@ -11,9 +11,7 @@ export const adminApiSlice = apiSlice.injectEndpoints({
       providesTags: ['Users'],
     }),
     getEmployees: builder.query({
-      query: () => '/api/v1/employees',
-      // Backend wraps the list as { items: [...] } — always hand back a plain array
-      transformResponse: (res) => (Array.isArray(res) ? res : res?.items || []),
+      queryFn: (_arg, _queryApi, _extraOptions, fetchWithBQ) => fetchAllEmployees(fetchWithBQ),
       providesTags: ['Employees'],
     }),
     getEmployee: builder.query({

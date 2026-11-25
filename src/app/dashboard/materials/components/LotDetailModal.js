@@ -5,7 +5,7 @@ import { X, Lock, Pencil, Loader2, PackagePlus, Trash2 } from 'lucide-react';
 import { usePatchMaterialLotMutation, useRetireMaterialLotMutation, useGetMaterialLotHistoryQuery, useGetSuppliersQuery }
  from '@/store/slices/materialApiSlice';
 import { errMsg, Tile } from './shared';
-export function LotDetail({lot, onClose, onChanged, showToast, canEdit, canAdjust, onReceive }) {
+export function LotDetail({lot, initialEditing = false, onClose, onChanged, showToast, canEdit, canAdjust, onReceive }) {
    const [patchMaterialLot] = usePatchMaterialLotMutation();
   const [retireMaterialLot] = useRetireMaterialLotMutation();
 
@@ -15,7 +15,7 @@ export function LotDetail({lot, onClose, onChanged, showToast, canEdit, canAdjus
     ? historyRes
     : (historyRes?.events || historyRes?.history || historyRes?.items || []);
 
-    const [editing, setEditing] = useState(false);
+    const [editing, setEditing] = useState(Boolean(initialEditing));
 
   // Show the supplier by name — the lot itself only carries supplier_id (the edit form picks by name too)
   const { data: suppliers = [] } = useGetSuppliersQuery(undefined, {
@@ -32,8 +32,8 @@ export function LotDetail({lot, onClose, onChanged, showToast, canEdit, canAdjus
 
   useEffect(() => {
     setForm(Object.fromEntries((lot.editable_fields || []).map((f) => [f, lot[f] ?? ''])));
-    setEditing(false); setConfirmRetire(false);
-  }, [lot.lot_id]); // eslint-disable-line react-hooks/exhaustive-deps
+    setEditing(Boolean(initialEditing)); setConfirmRetire(false);
+  }, [lot.lot_id, initialEditing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSave = async () => {
     setSaving(true);

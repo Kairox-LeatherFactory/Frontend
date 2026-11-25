@@ -14,6 +14,7 @@ import { Loader2, History, Warehouse, Calendar, ChevronRight, RefreshCw, Search,
 import * as XLSX from 'xlsx';
 import SpotlightCard from '@/components/SpotlightCard';
 import { SearchCombobox, SimpleSelect, StatusBadge, Money, PortalPillSelect } from './shared';
+import { Paginator } from '../attendance/shared';
 
 export default function LedgerView({ isActive }) {
   const [runs, setRuns] = useState([]);
@@ -39,6 +40,15 @@ export default function LedgerView({ isActive }) {
   // Per Piece tab only: column-wise filters, on top of the free-text search above.
   const [pieceFilterStage, setPieceFilterStage] = useState('');
   const [pieceFilterEmployee, setPieceFilterEmployee] = useState('');
+  const [empPage, setEmpPage] = useState(1);
+  const [piecePage, setPiecePage] = useState(1);
+  const EMP_PER_PAGE = 10;
+  const PIECE_PER_PAGE = 15;
+
+  useEffect(() => {
+    setEmpPage(1);
+    setPiecePage(1);
+  }, [detailSearch, detailTab, pieceFilterStage, pieceFilterEmployee, selectedRun]);
   const [triggerGetWageLedger] = useLazyGetWageLedgerQuery();
   const [triggerGetWageOrders] = useLazyGetWageOrdersQuery();
   const [triggerGetWageStyles] = useLazyGetWageStylesQuery();
@@ -180,6 +190,14 @@ export default function LedgerView({ isActive }) {
     (!pieceFilterStage || (p.operation_label || p.operation_code) === pieceFilterStage) &&
     (!pieceFilterEmployee || p.employee_name === pieceFilterEmployee)
   );
+
+  const empTotalPages = Math.max(1, Math.ceil(filteredByEmployee.length / EMP_PER_PAGE));
+  const safeEmpPage = Math.min(empPage, empTotalPages);
+  const pagedEmployees = filteredByEmployee.slice((safeEmpPage - 1) * EMP_PER_PAGE, safeEmpPage * EMP_PER_PAGE);
+
+  const pieceTotalPages = Math.max(1, Math.ceil(filteredPieces.length / PIECE_PER_PAGE));
+  const safePiecePage = Math.min(piecePage, pieceTotalPages);
+  const pagedPieces = filteredPieces.slice((safePiecePage - 1) * PIECE_PER_PAGE, safePiecePage * PIECE_PER_PAGE);
 
   const handleDownloadFiltered = () => {
     if (!selectedRun) return;
@@ -431,7 +449,7 @@ export default function LedgerView({ isActive }) {
 
                   {detailTab === 'employee' && (
                     <div className="space-y-3">
-                      {filteredByEmployee.map((e, i) => (
+                      {pagedEmployees.map((e, i) => (
                         <div key={i} className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex justify-between items-center">
                           <div>
                             <h5 className="font-black text-base text-slate-800">{e.employee_name || 'Worker'}</h5>
@@ -441,6 +459,9 @@ export default function LedgerView({ isActive }) {
                         </div>
                       ))}
                       {filteredByEmployee.length === 0 && <p className="text-sm font-bold text-slate-400 text-center py-6">{searchNorm ? 'No matches.' : 'No data.'}</p>}
+                      {empTotalPages > 1 && (
+                        <Paginator page={safeEmpPage} totalPages={empTotalPages} setPage={setEmpPage} total={filteredByEmployee.length} perPage={EMP_PER_PAGE} />
+                      )}
                     </div>
                   )}
 
@@ -475,7 +496,7 @@ export default function LedgerView({ isActive }) {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {filteredPieces.map((p, i) => (
+                            {pagedPieces.map((p, i) => (
                               <tr key={i}>
                                 <td className="py-2.5 px-3 font-mono font-bold text-slate-700">{p.piece_code}</td>
                                 <td className="py-2.5 px-3 font-bold text-slate-500">{p.operation_label || p.operation_code}</td>
@@ -488,6 +509,9 @@ export default function LedgerView({ isActive }) {
                           </tbody>
                         </table>
                       </div>
+                      {pieceTotalPages > 1 && (
+                        <Paginator page={safePiecePage} totalPages={pieceTotalPages} setPage={setPiecePage} total={filteredPieces.length} perPage={PIECE_PER_PAGE} />
+                      )}
                     </div>
                   )}
                 </>

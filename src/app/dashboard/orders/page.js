@@ -7,6 +7,7 @@ import SpotlightCard from '@/components/SpotlightCard';
 import AnimatedModal from '@/components/AnimatedModal';
 import { staggerContainer, fadeUpItem } from '@/lib/motionVariants';
 import { createPortal } from 'react-dom';
+import { Paginator } from '../attendance/shared';
 import {
   useGetClientsQuery,
   useCreateClientMutation,
@@ -226,6 +227,8 @@ export default function OrdersTreeBrowser() {
   };
   
   const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const PER_PAGE = 9;
 
   // Filter Logic: Search by Client Name, Company Code, or Country
   const filteredClients = useMemo(() => {
@@ -238,6 +241,17 @@ export default function OrdersTreeBrowser() {
       (client.country && client.country.toLowerCase().includes(term))
     );
   }, [clients, searchQuery]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredClients.length / PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const pagedClients = useMemo(
+    () => filteredClients.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
+    [filteredClients, safePage]
+  );
 
   return (
     <motion.div className="space-y-8 relative" variants={staggerContainer} initial="hidden" animate="show">
@@ -355,9 +369,9 @@ export default function OrdersTreeBrowser() {
             </div>
           </div>
 
-          <motion.div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" variants={staggerContainer}>
-            {filteredClients.length > 0 ? (
-              filteredClients.map((client, index) => {
+          <motion.div key={safePage} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" variants={staggerContainer} initial="hidden" animate="show">
+            {pagedClients.length > 0 ? (
+              pagedClients.map((client, index) => {
                 return (
                   <SpotlightCard
                     key={`${client.id}-${index}`}
@@ -460,6 +474,11 @@ export default function OrdersTreeBrowser() {
               </div>
             )}
           </motion.div>
+          {totalPages > 1 && (
+            <div className="pt-4 border-t" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
+              <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={filteredClients.length} perPage={PER_PAGE} />
+            </div>
+          )}
         </SpotlightCard>
       )}
 

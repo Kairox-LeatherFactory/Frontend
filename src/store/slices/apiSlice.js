@@ -547,3 +547,35 @@ export const {
   useLazyGetWageLedgerQuery,
 
 } = apiSlice
+
+/**
+ * Fetch every page from GET /api/v1/employees so rosters and directories
+ * are not truncated by the backend's default 50-row page limit.
+ */
+export async function fetchAllEmployees(fetchWithBQ) {
+  const all = [];
+  const seen = new Set();
+  let offset = 0;
+  const limit = 200;
+  while (offset < 10000) {
+    const res = await fetchWithBQ(`/api/v1/employees?limit=${limit}&offset=${offset}`);
+    if (res.error) return { error: res.error };
+    const data = res.data;
+    const items = Array.isArray(data) ? data : data?.items || [];
+    if (items.length === 0) break;
+    let added = 0;
+    for (const item of items) {
+      const key = item?.id ?? item?.employee_id;
+      if (key == null || !seen.has(key)) {
+        if (key != null) seen.add(key);
+        all.push(item);
+        added++;
+      }
+    }
+    if (added === 0 || Array.isArray(data) || data?.has_more === false) break;
+    if (data?.has_more === undefined && typeof data?.total === 'number' && all.length >= data.total) break;
+    if (data?.has_more === undefined && typeof data?.total !== 'number' && items.length < limit) break;
+    offset += items.length;
+  }
+  return { data: all };
+}

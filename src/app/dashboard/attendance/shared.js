@@ -183,11 +183,11 @@ export function AlertBanner({ type, message, onClose }) {
 export function Paginator({ page, totalPages, setPage, total, perPage }) {
   if (totalPages <= 1) return null;
   return (
-    <div className="flex items-center justify-between pt-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
       <span className="text-xs text-slate-400 font-semibold">
         {(page - 1) * perPage + 1}–{Math.min(page * perPage, total)} of {total}
       </span>
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1}
           className="btn-secondary h-8 w-8 p-0 flex items-center justify-center disabled:opacity-30">
           <ChevronLeft className="w-4 h-4" />
@@ -219,14 +219,29 @@ export function LockedView({ title, description }) {
 
 export function EmployeesListView({ workers = [] }) {
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const PER_PAGE = 10;
 
   const workerList = normalizeRosterArray(workers);
-  const filteredWorkers = workerList.filter(w =>
-    w?.name?.toLowerCase().includes(search.toLowerCase()) ||
-    w?.employee_barcode?.toLowerCase().includes(search.toLowerCase()) ||
-    w?.phone?.includes(search)
-  );
+  const filteredWorkers = useMemo(() => {
+    const q = search.toLowerCase();
+    return workerList.filter(w =>
+      w?.name?.toLowerCase().includes(q) ||
+      w?.employee_barcode?.toLowerCase().includes(q) ||
+      w?.phone?.includes(search)
+    );
+  }, [workerList, search]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredWorkers.length / PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const pagedWorkers = useMemo(
+    () => filteredWorkers.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
+    [filteredWorkers, safePage]
+  );
 
   return (
     <div className="space-y-6">
@@ -255,7 +270,7 @@ export function EmployeesListView({ workers = [] }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredWorkers.length > 0 ? filteredWorkers.map(w => (
+              {pagedWorkers.length > 0 ? pagedWorkers.map(w => (
                 <tr key={w.id} className="hover:bg-[#fcfaf8] transition-colors">
                   <td className="p-3 font-mono font-black text-slate-600">{w.employee_barcode || '—'}</td>
                   <td className="p-3 font-black text-[#2d1f0e]">{w.name}</td>
@@ -268,6 +283,9 @@ export function EmployeesListView({ workers = [] }) {
               )}
             </tbody>
           </table>
+        </div>
+        <div className="mt-4">
+          <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={filteredWorkers.length} perPage={PER_PAGE} />
         </div>
       </SpotlightCard>
     </div>

@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Users, Search, Filter, Loader2, Edit2, Trash2, Save, X, Eye } from 'lucide-react';
 import SpotlightCard from '@/components/SpotlightCard';
@@ -7,6 +7,7 @@ import { fadeUpItem, rowStagger } from '@/lib/motionVariants';
 import { useAuth } from '@/context/AuthContext';
 import { useUpdateEmployeeMutation, useDeleteEmployeeMutation, useLazyGetEmployeeQuery } from '@/store/slices/adminApiSlice';
 import { Field, inputCls } from './shared';
+import { Paginator } from '../../attendance/shared';
 
 export function EmployeeDirectory({ employees, loading, showToast }) {
   const { user } = useAuth();
@@ -15,6 +16,8 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
   const canDelete = user === 'direct_manager' || user === 'managing_director';
   const [search, setSearch] = useState('');
   const [wageFilter, setWageFilter] = useState('all'); // 'all', 'piece_rate', 'monthly'
+  const [page, setPage] = useState(1);
+  const PER_PAGE = 10;
 
   const [updateEmployee] = useUpdateEmployeeMutation();
   const [deleteEmployee] = useDeleteEmployeeMutation();
@@ -93,7 +96,7 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
 
   const safeEmployees = Array.isArray(employees) ? employees : (employees?.items || employees?.employees || employees?.data || []);
 
-  const filteredEmployees = safeEmployees.filter(emp => {
+  const filteredEmployees = useMemo(() => safeEmployees.filter(emp => {
     const matchesSearch = !search || 
       emp.name?.toLowerCase().includes(search.toLowerCase()) || 
       emp.designation?.toLowerCase().includes(search.toLowerCase()) ||
@@ -102,7 +105,18 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
     const matchesFilter = wageFilter === 'all' || emp.wage_type === 'piece_rate' || emp.wage_type === wageFilter;
     
     return matchesSearch && matchesFilter;
-  });
+  }), [safeEmployees, search, wageFilter]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, wageFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredEmployees.length / PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const pagedEmployees = useMemo(
+    () => filteredEmployees.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
+    [filteredEmployees, safePage]
+  );
 
   return (
     <SpotlightCard variants={fadeUpItem} className="p-0 bg-white shadow-xl rounded-3xl overflow-hidden mt-8" style={{ border: '1px solid rgba(200,131,74,0.15)' }} spotlightColor="rgba(200,131,74,0.04)">
@@ -159,15 +173,15 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
                 {(canEdit || canDelete) && <th className="p-3 pr-5 text-right whitespace-nowrap">Actions</th>}
               </tr>
             </thead>
-            <motion.tbody variants={rowStagger} initial="hidden" animate="show">
-              {filteredEmployees.length === 0 ? (
+            <motion.tbody key={safePage} variants={rowStagger} initial="hidden" animate="show">
+              {pagedEmployees.length === 0 ? (
                 <tr>
                   <td colSpan={canSeeSalary ? 6 : 5} className="py-14 text-center font-semibold" style={{ color: '#9a7a5a' }}>
                     <Users className="w-10 h-10 mx-auto mb-2 opacity-30" />
                     No workers found.
                   </td>
                 </tr>
-              ) : filteredEmployees.map(emp => (
+              ) : pagedEmployees.map(emp => (
                 <motion.tr
                   key={emp.id}
                   variants={fadeUpItem}
@@ -254,6 +268,11 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
               ))}
             </motion.tbody>
           </table>
+        </div>
+      )}
+      {!loading && totalPages > 1 && (
+        <div className="px-5 py-3 border-t" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
+          <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={filteredEmployees.length} perPage={PER_PAGE} />
         </div>
       )}
 

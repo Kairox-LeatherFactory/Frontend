@@ -1,13 +1,16 @@
 'use client';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Users, Search, Loader2, Barcode, Printer, RefreshCw, XCircle } from 'lucide-react';
 import SpotlightCard from '@/components/SpotlightCard';
 import { fadeUpItem, rowStagger } from '@/lib/motionVariants';
 import { ROLE_COLORS, EmployeeIdCardModal } from './shared';
+import { Paginator } from '../../attendance/shared';
 import { usePatchEmployeeBarcodeMutation } from '@/store/slices/adminApiSlice';
 export function UsersDirectory({ users, employees, loading, refreshUsers, showToast }) {
    const [search, setSearch] = useState('');
+   const [page, setPage] = useState(1);
+   const PER_PAGE = 10;
   const [selectedEmployeeModal, setSelectedEmployeeModal] = useState(null);
   const [barcodeActionLoading, setBarcodeActionLoading] = useState({});
 // ADD:
@@ -76,8 +79,22 @@ const [patchEmployeeBarcode] = usePatchEmployeeBarcodeMutation();
     (u.name && employeesByName.get(u.name.trim().toLowerCase())) ||
     null;
 
-  const filteredUsers = safeUsers.filter(u =>
-    !search || u.name?.toLowerCase().includes(search.toLowerCase()) || u.role?.toLowerCase().includes(search.toLowerCase())
+  const filteredUsers = useMemo(() => safeUsers.filter(u =>
+    !search ||
+    u.name?.toLowerCase().includes(search.toLowerCase()) ||
+    u.role?.toLowerCase().includes(search.toLowerCase()) ||
+    u.phone?.includes(search)
+  ), [safeUsers, search]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const pagedUsers = useMemo(
+    () => filteredUsers.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
+    [filteredUsers, safePage]
   );
 
   return (
@@ -120,15 +137,15 @@ const [patchEmployeeBarcode] = usePatchEmployeeBarcodeMutation();
                   <th className="p-3 pr-5 text-right whitespace-nowrap">Barcode Actions</th>
                 </tr>
               </thead>
-              <motion.tbody variants={rowStagger} initial="hidden" animate="show">
-                {filteredUsers.length === 0 ? (
+              <motion.tbody key={safePage} variants={rowStagger} initial="hidden" animate="show">
+                {pagedUsers.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-14 text-center font-semibold" style={{ color: '#9a7a5a' }}>
                       <Users className="w-10 h-10 mx-auto mb-2 opacity-30" />
                       No users found.
                     </td>
                   </tr>
-                ) : filteredUsers.map(u => {
+                ) : pagedUsers.map(u => {
                   const roleCfg = ROLE_COLORS[u.role] || { bg: '#faf6f0', color: '#a86022', border: 'rgba(200,131,74,0.25)', label: u.role };
                   const barcodeTag = u.employee_barcode || findMatchingEmployee(u)?.employee_barcode || `EMP-${String(u.id || '000000').padStart(6, '0')}`;
                   const empId = u.id || u.employee_id;
@@ -208,6 +225,11 @@ const [patchEmployeeBarcode] = usePatchEmployeeBarcodeMutation();
                 })}
               </motion.tbody>
             </table>
+          </div>
+        )}
+        {!loading && totalPages > 1 && (
+          <div className="px-5 py-3 border-t" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
+            <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={filteredUsers.length} perPage={PER_PAGE} />
           </div>
         )}
       </SpotlightCard>
