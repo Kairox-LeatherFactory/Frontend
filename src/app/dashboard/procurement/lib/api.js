@@ -40,7 +40,18 @@ async function http(path, options = {}) {
     const text = await res.text().catch(() => '');
     let json;
     try { json = JSON.parse(text); } catch { }
-    const err = new Error(json?.detail?.message || json?.detail || json?.error || text || `HTTP ${res.status}`);
+    const detail = json?.detail;
+    const msg =
+      json?.detail?.message ||
+      (Array.isArray(detail)
+        ? detail.map((d) => d?.msg || JSON.stringify(d)).join(', ')
+        : typeof detail === 'object' && detail !== null
+          ? JSON.stringify(detail)
+          : detail) ||
+      json?.error ||
+      text ||
+      `HTTP ${res.status}`;
+    const err = new Error(msg);
     err.status = res.status;
     err.body = json;
     throw err;
@@ -105,6 +116,7 @@ export async function apiUploadSlot(token, submissionId, slot, file) {
 }
 
 export async function apiGetSubmission(token, id) {
+  if (!id) return null;
   return await http(`${V1}/procurement/submissions/${id}`, {
     headers: { Authorization: `Bearer ${token}` }
   });
@@ -122,6 +134,7 @@ export async function apiStartOrderBreakdown(token, id) {
 }
 
 export async function apiGetOrderBreakdown(token, id) {
+  if (!id) return null;
   return await http(`${V1}/procurement/submissions/${id}/order-breakdown`, {
     headers: { Authorization: `Bearer ${token}` }
   });
