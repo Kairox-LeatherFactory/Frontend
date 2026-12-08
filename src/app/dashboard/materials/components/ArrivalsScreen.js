@@ -1,7 +1,6 @@
 'use client';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Paginator } from '../../attendance/shared';
 import {
   PackageCheck,
   Search,
@@ -61,6 +60,10 @@ export function ArrivalsScreen({ showToast }) {
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [page, setPage] = useState(1);
   const PER_PAGE = 50;
+  const [loadedPending, setLoadedPending] = useState([]);
+  const [loadedCompleted, setLoadedCompleted] = useState([]);
+  const [visibleCount, setVisibleCount] = useState(PER_PAGE);
+  const loadMoreRef = useRef(null);
 
   const { data: spec } = useGetMaterialSpecQuery(
     { category: categoryFilter, subtype: subtypeFilter },
@@ -68,23 +71,87 @@ export function ArrivalsScreen({ showToast }) {
   );
 
   // GET /materials/arrivals defaults to status=PENDING, so completed ones must be asked for separately
-  const pendingQ = useGetMaterialArrivalsQuery({ status: 'PENDING' });
-  const completedQ = useGetMaterialArrivalsQuery({ status: 'COMPLETED' });
-  const isLoading = pendingQ.isLoading || completedQ.isLoading;
+  const pendingTotalRef = useRef(null);
+  const completedTotalRef = useRef(null);
+  const skipPendingPage = page > 1 && pendingTotalRef.current !== null && loadedPending.length >= pendingTotalRef.current;
+  const skipCompletedPage = page > 1 && completedTotalRef.current !== null && loadedCompleted.length >= completedTotalRef.current;
+
+  const pendingQ = useGetMaterialArrivalsQuery(
+    { status: 'PENDING', limit: PER_PAGE, offset: (page - 1) * PER_PAGE },
+    { skip: skipPendingPage }
+  );
+  const completedQ = useGetMaterialArrivalsQuery(
+    { status: 'COMPLETED', limit: PER_PAGE, offset: (page - 1) * PER_PAGE },
+    { skip: skipCompletedPage }
+  );
+  const isLoading = (pendingQ.isLoading || completedQ.isLoading) && page === 1;
+  const isFetchingMore = pendingQ.isFetching || completedQ.isFetching;
+
+  const toList = (res) => (Array.isArray(res) ? res : res?.items || res?.arrivals || []);
+
+  useEffect(() => {
+    if (typeof pendingQ.data?.total === 'number') pendingTotalRef.current = pendingQ.data.total;
+    const items = toList(pendingQ.data);
+    if (!items.length && page === 1 && pendingQ.data) {
+      setLoadedPending([]);
+      return;
+    }
+    if (!items.length) return;
+    setLoadedPending((prev) => {
+      if (page === 1) return items;
+      const seen = new Set(prev.map((a) => a.receipt_id || a.id));
+      const next = [...prev];
+      for (const a of items) {
+        const id = a.receipt_id || a.id;
+        if (!seen.has(id)) {
+          seen.add(id);
+          next.push(a);
+        }
+      }
+      return next;
+    });
+  }, [pendingQ.data, page]);
+
+  useEffect(() => {
+    if (typeof completedQ.data?.total === 'number') completedTotalRef.current = completedQ.data.total;
+    const items = toList(completedQ.data);
+    if (!items.length && page === 1 && completedQ.data) {
+      setLoadedCompleted([]);
+      return;
+    }
+    if (!items.length) return;
+    setLoadedCompleted((prev) => {
+      if (page === 1) return items;
+      const seen = new Set(prev.map((a) => a.receipt_id || a.id));
+      const next = [...prev];
+      for (const a of items) {
+        const id = a.receipt_id || a.id;
+        if (!seen.has(id)) {
+          seen.add(id);
+          next.push(a);
+        }
+      }
+      return next;
+    });
+  }, [completedQ.data, page]);
+
   const refetch = () => {
+    pendingTotalRef.current = null;
+    completedTotalRef.current = null;
+    setPage(1);
+    setVisibleCount(PER_PAGE);
     pendingQ.refetch();
     completedQ.refetch();
   };
   const rawArrivals = useMemo(() => {
-    const toList = (res) => (Array.isArray(res) ? res : res?.items || res?.arrivals || []);
     // Completed first so a receipt returned by both keeps its completed copy
     const byId = new Map();
-    for (const a of [...toList(completedQ.data), ...toList(pendingQ.data)]) {
+    for (const a of [...loadedCompleted, ...loadedPending]) {
       const id = a.receipt_id || a.id;
       if (!byId.has(id)) byId.set(id, a);
     }
     return [...byId.values()];
-  }, [pendingQ.data, completedQ.data]);
+  }, [loadedCompleted, loadedPending]);
 
   // Sort by recent / descending
   const sortedArrivals = useMemo(() => {
@@ -158,15 +225,44 @@ export function ArrivalsScreen({ showToast }) {
   }, [scopedArrivals, filters]);
 
   useEffect(() => {
-    setPage(1);
+    setVisibleCount(PER_PAGE);
   }, [statusFilter, categoryFilter, subtypeFilter, filters]);
 
-  const totalPages = Math.max(1, Math.ceil(displayedArrivals.length / PER_PAGE));
-  const safePage = Math.min(page, totalPages);
+  const hasMoreServerPending = typeof pendingQ.data?.total === 'number'
+    ? loadedPending.length < pendingQ.data.total
+    : Boolean(pendingQ.data?.has_more);
+  const hasMoreServerCompleted = typeof completedQ.data?.total === 'number'
+    ? loadedCompleted.length < completedQ.data.total
+    : Boolean(completedQ.data?.has_more);
+  const hasMoreServer = hasMoreServerPending || hasMoreServerCompleted;
+  const hasMoreLocal = visibleCount < displayedArrivals.length;
+  const hasMore = hasMoreServer || hasMoreLocal;
+
   const pagedArrivals = useMemo(
-    () => displayedArrivals.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
-    [displayedArrivals, safePage]
+    () => displayedArrivals.slice(0, visibleCount),
+    [displayedArrivals, visibleCount]
   );
+
+  useEffect(() => {
+    if (!hasMore || isFetchingMore) return;
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          if (hasMoreLocal) {
+            setVisibleCount((c) => c + PER_PAGE);
+          } else if (hasMoreServer) {
+            setPage((p) => p + 1);
+            setVisibleCount((c) => c + PER_PAGE);
+          }
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, hasMoreLocal, hasMoreServer, isFetchingMore, loadedPending.length, loadedCompleted.length, visibleCount]);
 
   if (selectedArrival) {
     return (
@@ -435,11 +531,14 @@ export function ArrivalsScreen({ showToast }) {
               })}
             </tbody>
           </table>
-          {totalPages > 1 && (
-            <div className="px-4 py-3 border-t" style={{ borderColor: 'rgba(200,131,74,0.12)' }}>
-              <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={displayedArrivals.length} perPage={PER_PAGE} />
-            </div>
-          )}
+          <div ref={loadMoreRef} className="px-4 py-3 border-t flex items-center justify-between text-xs font-semibold text-slate-400" style={{ borderColor: 'rgba(200,131,74,0.12)' }}>
+            <span>
+              Showing {pagedArrivals.length} of {displayedArrivals.length} arrivals
+            </span>
+            {isFetchingMore ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#c8834a]" />
+            ) : null}
+          </div>
         </div>
       )}
     </div>

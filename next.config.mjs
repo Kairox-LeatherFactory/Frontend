@@ -1,7 +1,7 @@
 import { withBetterStack } from '@logtail/next';
 
 
-const BACKEND_URL = process.env.NEXT_API_BASE_URL || 'https://api.ptexports.com';
+const BACKEND_URL = process.env.NEXT_API_BASE_URL;
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -13,6 +13,7 @@ const nextConfig = {
     proxyTimeout: 300000, 
   },
   async rewrites() {
+    if (!BACKEND_URL) return [];
     return [
       {
         source: '/api/v1/:path*',

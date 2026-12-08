@@ -1,11 +1,10 @@
 'use client';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, Loader2, ChevronRight, Trash2, Pencil } from 'lucide-react';
 import { useGetMaterialSpecQuery, useGetMaterialLotsQuery, useLazyGetMaterialLotsQuery, useLazyGetMaterialLotQuery, useRetireMaterialLotMutation }
  from '@/store/slices/materialApiSlice';
 import { errMsg, MultiSelectFilterCombobox, CATEGORY_SUBTYPES } from './shared';
-import { Paginator } from '../../attendance/shared';
 
 import { LotDetail } from './LotDetailModal';
 export  function LotListScreen({showToast, canEdit, canAdjust, onReceive }) {
@@ -21,8 +20,13 @@ const [retireTargetLot, setRetireTargetLot] = useState(null);
   const EMPTY_FILTERS = { article: [], colour: [], thickness: [], size: [] };
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [lots, setLots] = useState([]);
+  const [serverOptions, setServerOptions] = useState(null);
+  const [totalServerLots, setTotalServerLots] = useState(null);
+  const [hasMoreServerFlag, setHasMoreServerFlag] = useState(false);
   const [page, setPage] = useState(1);
-  const PER_PAGE = 10;
+  const PER_PAGE = 20;
+  const [visibleCount, setVisibleCount] = useState(PER_PAGE);
+  const loadMoreRef = useRef(null);
 
   const lotDateOf = (l) => l?.created_at || l?.arrived_at || l?.material_added_date || l?.added_at || null;
   const lotPriceOf = (l) => (
@@ -31,8 +35,29 @@ const [retireTargetLot, setRetireTargetLot] = useState(null);
       : (l?.price ?? l?.unit_price ?? l?.rate ?? l?.dcm_price ?? null)
   );
 
+  const hasActiveFilters = useMemo(
+    () => Object.values(filters).some((arr) => Array.isArray(arr) && arr.length > 0),
+    [filters]
+  );
+
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [selectedId, setSelectedId] = useState(null);
+  // Sheet counts only apply to leather hides.
+  const showSheets = category === 'LEATHER';
+  const { data: spec } = useGetMaterialSpecQuery({ category, subtype }, { skip: !category });
+  const { data: lotsRes } = useGetMaterialLotsQuery(
+    { category, subtype: subtype || undefined },
+    { skip: !category || !hasActiveFilters }
+  );
+  const availableLots = useMemo(
+    () => (lotsRes?.lots?.length ? lotsRes.lots : lots),
+    [lotsRes, lots]
+  );
+
   const filteredLots = useMemo(() => {
-    const matched = lots.filter((l) =>
+    const source = hasActiveFilters ? availableLots : lots;
+    const matched = source.filter((l) =>
       Object.entries(filters).every(([key, selected]) => {
         if (!Array.isArray(selected) || selected.length === 0) return true;
         return selected.includes(String(l[key] ?? ''));
@@ -46,32 +71,29 @@ const [retireTargetLot, setRetireTargetLot] = useState(null);
       if (dA) return -1;
       return String(b?.barcode || b?.lot_id || '').localeCompare(String(a?.barcode || a?.lot_id || ''));
     });
-  }, [lots, filters]);
+  }, [hasActiveFilters, availableLots, lots, filters]);
 
-  const hasActiveFilters = useMemo(
-    () => Object.values(filters).some((arr) => Array.isArray(arr) && arr.length > 0),
-    [filters]
+  const totalLots = hasActiveFilters
+    ? filteredLots.length
+    : (typeof totalServerLots === 'number' ? totalServerLots : filteredLots.length);
+  const hasMoreServer = !hasActiveFilters && (
+    hasMoreServerFlag || (typeof totalServerLots === 'number' && lots.length < totalServerLots)
   );
+  const hasMoreLocal = visibleCount < filteredLots.length;
+  const hasMore = hasMoreServer || hasMoreLocal;
 
-  const totalPages = Math.max(1, Math.ceil(filteredLots.length / PER_PAGE));
-  const safePage = Math.min(page, totalPages);
   const pagedLots = useMemo(
-    () => filteredLots.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
-    [filteredLots, safePage]
+    () => filteredLots.slice(0, visibleCount),
+    [filteredLots, visibleCount]
   );
 
   useEffect(() => {
-    setPage(1);
-  }, [filteredLots, category, subtype]);
-
-  const [loading, setLoading] = useState(false);
-  const [selectedId, setSelectedId] = useState(null);
-  // Sheet counts only apply to leather hides.
-  const showSheets = category === 'LEATHER';
-const { data: spec } = useGetMaterialSpecQuery({ category, subtype }, { skip: !category });
-const { data: lotsRes } = useGetMaterialLotsQuery({ category, subtype: subtype || undefined }, { skip: !category });
-const availableLots = lotsRes?.lots || [];
+    setVisibleCount(PER_PAGE);
+  }, [filters, category, subtype]);
   const getFilterOptions = (field) => {
+    if (!hasActiveFilters && Array.isArray(serverOptions?.[field]) && serverOptions[field].length > 0) {
+      return [...serverOptions[field]].sort().map((v) => ({ value: String(v), label: String(v) }));
+    }
     if (!availableLots.length) return [];
     if (field === 'article') {
       const set = new Set(availableLots.map((l) => l.article).filter(Boolean));
@@ -96,18 +118,73 @@ const availableLots = lotsRes?.lots || [];
     return [];
   };
 
-  const load = useCallback(async () => {
+  const loadPage = useCallback(async (pageNum = 1) => {
     if (!category) return;
-    setLoading(true);
+    if (pageNum === 1) setLoading(true);
+    else setLoadingMore(true);
     try {
-      const params = { category, subtype: subtype || undefined };
-      Object.keys(params).forEach((k) => { if (!params[k]) delete params[k]; });
+      const params = {
+        category,
+        subtype: subtype || undefined,
+        limit: PER_PAGE,
+        offset: (pageNum - 1) * PER_PAGE,
+      };
+      Object.keys(params).forEach((k) => { if (params[k] === undefined || params[k] === '') delete params[k]; });
       const res = await triggerGetLots(params).unwrap();
-      setLots(res.lots || []);
-    } catch (e) { showToast(errMsg(e), 'error'); } finally { setLoading(false); }
-  }, [category, subtype, showToast]);
+      if (res?.options) setServerOptions(res.options);
+      const items = res?.lots || res?.items || [];
+      const total = typeof res?.total === 'number'
+        ? res.total
+        : (typeof res?.count === 'number' && !res?.has_more && pageNum === 1 && items.length < PER_PAGE ? res.count : null);
+      setTotalServerLots(total);
+      setHasMoreServerFlag(Boolean(res?.has_more));
+      setPage(pageNum);
+      if (pageNum === 1) {
+        setVisibleCount(PER_PAGE);
+        setLots(items);
+      } else {
+        setLots((prev) => {
+          const seen = new Set(prev.map((l) => l.lot_id));
+          const next = [...prev];
+          for (const l of items) {
+            if (!seen.has(l.lot_id)) {
+              seen.add(l.lot_id);
+              next.push(l);
+            }
+          }
+          return next;
+        });
+      }
+    } catch (e) { showToast(errMsg(e), 'error'); } finally {
+      setLoading(false);
+      setLoadingMore(false);
+    }
+  }, [category, subtype, showToast, triggerGetLots]);
 
-  useEffect(() => { load(); }, [category, subtype]); // eslint-disable-line react-hooks/exhaustive-deps
+  const load = useCallback(() => loadPage(1), [loadPage]);
+
+  useEffect(() => { loadPage(1); }, [category, subtype]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!hasMore || loading || loadingMore) return;
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          if (hasMoreLocal) {
+            setVisibleCount((c) => c + PER_PAGE);
+          } else if (hasMoreServer) {
+            setVisibleCount((c) => c + PER_PAGE);
+            loadPage(page + 1);
+          }
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, hasMoreLocal, hasMoreServer, loading, loadingMore, page, loadPage]);
 
   const [detailLot, setDetailLot] = useState(null);
   const [detailStartEditing, setDetailStartEditing] = useState(false);
@@ -300,11 +377,14 @@ const availableLots = lotsRes?.lots || [];
             )}
           </tbody>
         </table>
-        {totalPages > 1 && (
-          <div className="px-4 py-3 border-t" style={{ borderColor: 'rgba(200,131,74,0.12)' }}>
-            <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={filteredLots.length} perPage={PER_PAGE} />
-          </div>
-        )}
+        <div ref={loadMoreRef} className="px-4 py-3 border-t flex items-center justify-between text-xs font-semibold text-slate-400" style={{ borderColor: 'rgba(200,131,74,0.12)' }}>
+          <span>
+            Showing {pagedLots.length} of {totalLots} lots
+          </span>
+          {(loading || loadingMore) ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#c8834a]" />
+          ) : null}
+        </div>
       </div>
 
       {detailLot && (

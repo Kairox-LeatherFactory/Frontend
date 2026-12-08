@@ -1,8 +1,7 @@
 'use client';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { Package, Search } from 'lucide-react';
 import { getPieces } from '../../_lib/helpers';
-import { Paginator } from '../../../attendance/shared';
 
 /**
  * StyleLevelCard Component (Level 2)
@@ -26,8 +25,10 @@ export default function StyleLevelCard({
   onSelectPiece,
 }) {
   const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
   const PER_PAGE = 10;
+  const [visibleCount, setVisibleCount] = useState(PER_PAGE);
+  const loadMoreRef = useRef(null);
+  const scrollContainerRef = useRef(null);
 
   const piecesList = useMemo(() => (style ? getPieces(sDetail) : []), [style, sDetail]);
   const styleKey = style?.style_id || style?.id || style?.style_name;
@@ -46,15 +47,30 @@ export default function StyleLevelCard({
   }, [piecesList, search]);
 
   useEffect(() => {
-    setPage(1);
+    setVisibleCount(PER_PAGE);
   }, [search, styleKey]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredPieces.length / PER_PAGE));
-  const safePage = Math.min(page, totalPages);
+  const hasMore = visibleCount < filteredPieces.length;
   const pagedPieces = useMemo(
-    () => filteredPieces.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
-    [filteredPieces, safePage]
+    () => filteredPieces.slice(0, visibleCount),
+    [filteredPieces, visibleCount]
   );
+
+  useEffect(() => {
+    if (!hasMore) return;
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((c) => c + PER_PAGE);
+        }
+      },
+      { root: scrollContainerRef.current, rootMargin: '80px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, visibleCount]);
 
   if (!style) return null;
 
@@ -156,8 +172,9 @@ export default function StyleLevelCard({
         </div>
 
         <div
-          className={`border border-slate-200 rounded-xl overflow-hidden transition-all duration-300 ${
-            selectedPieceCode ? 'opacity-50 max-h-32 overflow-y-auto' : ''
+          ref={scrollContainerRef}
+          className={`border border-slate-200 rounded-xl overflow-y-auto transition-all duration-300 ${
+            selectedPieceCode ? 'opacity-50 max-h-32' : 'max-h-80'
           }`}
         >
           {pagedPieces.map((p) => {
@@ -195,10 +212,13 @@ export default function StyleLevelCard({
                 : 'No pieces match this search.'}
             </div>
           )}
+          <div ref={loadMoreRef} className="h-2" />
         </div>
-        {totalPages > 1 && (
-          <div className="mt-3">
-            <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={filteredPieces.length} perPage={PER_PAGE} />
+        {filteredPieces.length > 0 && (
+          <div className="mt-2.5 flex items-center justify-between text-xs font-semibold text-slate-400">
+            <span>
+              Showing {pagedPieces.length} of {filteredPieces.length} pieces
+            </span>
           </div>
         )}
       </div>

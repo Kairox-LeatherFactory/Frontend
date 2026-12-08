@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/context/AuthContext';
 import { Building2, Plus, X, Loader2, Search, CheckCircle2, XCircle, PackagePlus, Trash2, AlertTriangle } from 'lucide-react';
@@ -7,9 +7,9 @@ import SpotlightCard from '@/components/SpotlightCard';
 import AnimatedModal from '@/components/AnimatedModal';
 import { staggerContainer, fadeUpItem } from '@/lib/motionVariants';
 import { createPortal } from 'react-dom';
-import { Paginator } from '../attendance/shared';
 import {
   useGetClientsQuery,
+  useGetClientsPageQuery,
   useCreateClientMutation,
   useUpdateClientMutation,
   useDeleteClientMutation,
@@ -229,29 +229,91 @@ export default function OrdersTreeBrowser() {
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
   const PER_PAGE = 9;
+  const [loadedClients, setLoadedClients] = useState([]);
+  const [visibleCount, setVisibleCount] = useState(PER_PAGE);
+  const loadMoreRef = useRef(null);
+  const isSearchingClients = searchQuery.trim().length > 0;
+
+  const { data: clientsPageData, isFetching: clientsPageFetching } = useGetClientsPageQuery(
+    { includeInactive: true, limit: PER_PAGE, offset: (page - 1) * PER_PAGE },
+    { skip: isSearchingClients }
+  );
+  const { data: allClientsData = [], isFetching: allClientsFetching } = useGetClientsQuery(undefined, {
+    skip: !isSearchingClients,
+  });
+
+  useEffect(() => {
+    const items = clientsPageData?.items;
+    if (!Array.isArray(items)) return;
+    const mapped = items.map(c => ({ id: c.id, key: c.name, name: c.name, country: c.country || '—', code: c.code, order_id: c.order_id, is_active: c.is_active !== false }));
+    setLoadedClients((prev) => {
+      if (page === 1) return mapped;
+      const seen = new Set(prev.map((c) => c.id));
+      const next = [...prev];
+      for (const c of mapped) {
+        if (!seen.has(c.id)) {
+          seen.add(c.id);
+          next.push(c);
+        }
+      }
+      return next;
+    });
+  }, [clientsPageData, page]);
+
+  const activeClientsSource = useMemo(() => {
+    if (isSearchingClients) {
+      const list = Array.isArray(allClientsData) && allClientsData.length > 0 ? allClientsData : clientsList;
+      return list.map(c => ({ id: c.id, key: c.name, name: c.name, country: c.country || '—', code: c.code, order_id: c.order_id, is_active: c.is_active !== false }));
+    }
+    return loadedClients.length > 0 ? loadedClients : clients;
+  }, [isSearchingClients, allClientsData, clientsList, loadedClients, clients]);
 
   // Filter Logic: Search by Client Name, Company Code, or Country
   const filteredClients = useMemo(() => {
-    if (!searchQuery.trim()) return clients;
+    if (!searchQuery.trim()) return activeClientsSource;
     const term = searchQuery.toLowerCase().trim();
-    return clients.filter(client =>
+    return activeClientsSource.filter(client =>
       (client.name && client.name.toLowerCase().includes(term)) || 
       (client.key && client.key.toLowerCase().includes(term)) ||
       (client.code && client.code.toLowerCase().includes(term)) ||
       (client.country && client.country.toLowerCase().includes(term))
     );
-  }, [clients, searchQuery]);
+  }, [activeClientsSource, searchQuery]);
 
   useEffect(() => {
-    setPage(1);
+    setVisibleCount(PER_PAGE);
   }, [searchQuery]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredClients.length / PER_PAGE));
-  const safePage = Math.min(page, totalPages);
+  const totalClientsCount = isSearchingClients ? filteredClients.length : (clientsPageData?.total ?? activeClientsSource.length);
+  const hasMoreServer = !isSearchingClients && totalClientsCount > 0 && loadedClients.length < totalClientsCount && (clientsPageData?.has_more !== false);
+  const hasMoreLocal = visibleCount < filteredClients.length;
+  const hasMore = hasMoreServer || hasMoreLocal;
+
   const pagedClients = useMemo(
-    () => filteredClients.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
-    [filteredClients, safePage]
+    () => filteredClients.slice(0, visibleCount),
+    [filteredClients, visibleCount]
   );
+
+  useEffect(() => {
+    if (!hasMore || clientsPageFetching) return;
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          if (hasMoreLocal) {
+            setVisibleCount((c) => c + PER_PAGE);
+          } else if (hasMoreServer) {
+            setPage((p) => p + 1);
+            setVisibleCount((c) => c + PER_PAGE);
+          }
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, hasMoreLocal, hasMoreServer, clientsPageFetching, loadedClients.length, visibleCount]);
 
   return (
     <motion.div className="space-y-8 relative" variants={staggerContainer} initial="hidden" animate="show">
@@ -369,7 +431,7 @@ export default function OrdersTreeBrowser() {
             </div>
           </div>
 
-          <motion.div key={safePage} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" variants={staggerContainer} initial="hidden" animate="show">
+          <motion.div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" variants={staggerContainer} initial="hidden" animate="show">
             {pagedClients.length > 0 ? (
               pagedClients.map((client, index) => {
                 return (
@@ -474,11 +536,14 @@ export default function OrdersTreeBrowser() {
               </div>
             )}
           </motion.div>
-          {totalPages > 1 && (
-            <div className="pt-4 border-t" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
-              <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={filteredClients.length} perPage={PER_PAGE} />
-            </div>
-          )}
+          <div ref={loadMoreRef} className="pt-4 border-t flex items-center justify-between text-xs font-semibold text-slate-400" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
+            <span>
+              Showing {pagedClients.length} of {totalClientsCount} clients
+            </span>
+            {(clientsPageFetching || (isSearchingClients && allClientsFetching)) ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#c8834a]" />
+            ) : null}
+          </div>
         </SpotlightCard>
       )}
 

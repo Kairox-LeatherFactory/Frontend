@@ -8,9 +8,11 @@ import {
 import SpotlightCard from '@/components/SpotlightCard';
 import AnimatedModal from '@/components/AnimatedModal';
 import { motion } from 'framer-motion';
-import { CameraScanner, normalizeRosterArray, Badge, AlertBanner, Paginator } from './shared';
+import { CameraScanner, normalizeRosterArray, Badge, AlertBanner } from './shared';
 import { 
   useGetAttendanceTodayQuery, 
+  useGetEmployeesQuery,
+  useGetEmployeesPageQuery,
   useScanCheckInMutation,
   useProxyCheckInMutation, 
   useProxyCheckOutMutation
@@ -18,9 +20,11 @@ import {
 '@/store/slices/attendanceApiSlice';
 
 export default function FloorCommandView({ workers = [], isSecurity }) {
- const [search, setSearch] = useState('');
- const [page, setPage] = useState(1);
- const PER_PAGE = 10;
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const PER_PAGE = 10;
+  const [loadedWorkers, setLoadedWorkers] = useState([]);
+  const loadMoreRef = useRef(null);
  const [selected, setSelected] = useState(new Set());
  const scanLockRef = useRef(false);
  const [actionLoading, setActionLoading] = useState(false);
@@ -38,8 +42,16 @@ export default function FloorCommandView({ workers = [], isSecurity }) {
  const [isResolvingScan, setIsResolvingScan] = useState(false);
  const scanInputRef = useRef(null);
   // --- RTK QUERY HOOKS ---
+  const isSearching = search.trim().length > 0;
   const { data: rosterDataRaw = [] } = useGetAttendanceTodayQuery();
   const rosterArray = useMemo(() => normalizeRosterArray(rosterDataRaw), [rosterDataRaw]);
+  const { data: empPageData, isFetching: empFetching } = useGetEmployeesPageQuery(
+    { limit: PER_PAGE, offset: (page - 1) * PER_PAGE },
+    { skip: isSearching }
+  );
+  const { data: allEmployees = [], isFetching: allEmpFetching } = useGetEmployeesQuery(undefined, {
+    skip: !isSearching,
+  });
 
   const [scanCheckInApi] = useScanCheckInMutation();
   const [proxyCheckInApi] = useProxyCheckInMutation();
@@ -172,9 +184,27 @@ const response = await scanCheckInApi(payload).unwrap();
  if (type === 'success') setTimeout(() => setAlert(null), 6000);
  };
 
+ useEffect(() => {
+   const items = empPageData?.items;
+   if (!Array.isArray(items) || items.length === 0) return;
+   setLoadedWorkers((prev) => {
+     if (page === 1 && prev.length === 0) return items;
+     const seen = new Set(prev.map((w) => w.id));
+     const next = [...prev];
+     for (const w of items) {
+       if (!seen.has(w.id)) {
+         seen.add(w.id);
+         next.push(w);
+       }
+     }
+     return next;
+   });
+ }, [empPageData, page]);
+
  const dailyWorkers = useMemo(() => {
-   return normalizeRosterArray(workers);
- }, [workers]);
+   if (isSearching) return Array.isArray(allEmployees) ? allEmployees : [];
+   return loadedWorkers.length > 0 ? loadedWorkers : (empPageData?.items || normalizeRosterArray(workers));
+ }, [isSearching, allEmployees, loadedWorkers, empPageData, workers]);
 
  const filtered = useMemo(() => {
    const list = Array.isArray(dailyWorkers) ? dailyWorkers : [];
@@ -189,16 +219,26 @@ const response = await scanCheckInApi(payload).unwrap();
    );
  }, [dailyWorkers, search]);
 
- useEffect(() => {
-   setPage(1);
- }, [search]);
+ const totalWorkers = isSearching ? filtered.length : (empPageData?.total ?? dailyWorkers.length);
+ const hasMore = !isSearching && totalWorkers > 0 && loadedWorkers.length < totalWorkers && (empPageData?.has_more !== false);
 
- const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
- const safePage = Math.min(page, totalPages);
- const pagedWorkers = useMemo(
-   () => filtered.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
-   [filtered, safePage]
- );
+ useEffect(() => {
+   if (isSearching || !hasMore || empFetching) return;
+   const el = loadMoreRef.current;
+   if (!el) return;
+   const observer = new IntersectionObserver(
+     (entries) => {
+       if (entries[0]?.isIntersecting) {
+         setPage((p) => p + 1);
+       }
+     },
+     { rootMargin: '120px' }
+   );
+   observer.observe(el);
+   return () => observer.disconnect();
+ }, [isSearching, hasMore, empFetching, loadedWorkers.length]);
+
+ const pagedWorkers = filtered;
 
  const toggleSelect = (id) =>
  setSelected((prev) => {
@@ -314,7 +354,7 @@ const result = type === 'check-in'
  <h3 className="text-lg font-extrabold flex items-center gap-2 flex-1" style={{ color: '#2d1f0e' }}>
  <Users className="w-5 h-5" style={{ color: '#c8834a' }} /> Daily Wage Roster
  <span className="ml-2 text-xs font-black px-2 py-0.5 rounded-full" style={{ background: '#faf6f0', color: '#a86022', border: '1px solid rgba(200,131,74,0.2)' }}>
- {dailyWorkers.length} workers
+ {totalWorkers} workers
  </span>
  </h3>
  <div className="relative flex items-center">
@@ -393,7 +433,14 @@ const result = type === 'check-in'
  </table>
  </div>
  )}
- <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={filtered.length} perPage={PER_PAGE} />
+ <div ref={loadMoreRef} className="pt-2 flex items-center justify-between text-xs font-semibold text-slate-400">
+   <span>
+     Showing {pagedWorkers.length} of {totalWorkers} workers
+   </span>
+   {(empFetching || (isSearching && allEmpFetching)) ? (
+     <Loader2 className="w-3.5 h-3.5 animate-spin text-[#c8834a]" />
+   ) : null}
+ </div>
  </SpotlightCard>
 
  {/* Diff result modal */}

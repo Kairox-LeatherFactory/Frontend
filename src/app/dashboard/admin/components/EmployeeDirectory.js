@@ -1,13 +1,13 @@
 'use client';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Users, Search, Filter, Loader2, Edit2, Trash2, Save, X, Eye } from 'lucide-react';
 import SpotlightCard from '@/components/SpotlightCard';
 import { fadeUpItem, rowStagger } from '@/lib/motionVariants';
 import { useAuth } from '@/context/AuthContext';
-import { useUpdateEmployeeMutation, useDeleteEmployeeMutation, useLazyGetEmployeeQuery } from '@/store/slices/adminApiSlice';
+import { useUpdateEmployeeMutation, useDeleteEmployeeMutation, useLazyGetEmployeeQuery, useGetEmployeesQuery } from '@/store/slices/adminApiSlice';
+import { useGetEmployeesPageQuery } from '@/store/slices/attendanceApiSlice';
 import { Field, inputCls } from './shared';
-import { Paginator } from '../../attendance/shared';
 
 export function EmployeeDirectory({ employees, loading, showToast }) {
   const { user } = useAuth();
@@ -18,6 +18,35 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
   const [wageFilter, setWageFilter] = useState('all'); // 'all', 'piece_rate', 'monthly'
   const [page, setPage] = useState(1);
   const PER_PAGE = 10;
+  const [loadedEmployees, setLoadedEmployees] = useState([]);
+  const [visibleCount, setVisibleCount] = useState(PER_PAGE);
+  const loadMoreRef = useRef(null);
+  const isSearching = search.trim().length > 0 || wageFilter !== 'all';
+
+  const { data: empPageData, isFetching: empPageFetching } = useGetEmployeesPageQuery(
+    { limit: PER_PAGE, offset: (page - 1) * PER_PAGE },
+    { skip: isSearching }
+  );
+  const { data: allEmployeesData = [], isFetching: allEmpFetching } = useGetEmployeesQuery(undefined, {
+    skip: !isSearching,
+  });
+
+  useEffect(() => {
+    const items = empPageData?.items;
+    if (!Array.isArray(items)) return;
+    setLoadedEmployees((prev) => {
+      if (page === 1) return items;
+      const seen = new Set(prev.map((e) => e.id));
+      const next = [...prev];
+      for (const e of items) {
+        if (!seen.has(e.id)) {
+          seen.add(e.id);
+          next.push(e);
+        }
+      }
+      return next;
+    });
+  }, [empPageData, page]);
 
   const [updateEmployee] = useUpdateEmployeeMutation();
   const [deleteEmployee] = useDeleteEmployeeMutation();
@@ -94,13 +123,23 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
     }
   };
 
-  const safeEmployees = Array.isArray(employees) ? employees : (employees?.items || employees?.employees || employees?.data || []);
+  const safeEmployees = useMemo(() => {
+    if (isSearching) {
+      return Array.isArray(allEmployeesData) && allEmployeesData.length > 0
+        ? allEmployeesData
+        : (Array.isArray(employees) ? employees : (employees?.items || employees?.employees || employees?.data || []));
+    }
+    return loadedEmployees.length > 0
+      ? loadedEmployees
+      : (Array.isArray(empPageData?.items) ? empPageData.items : []);
+  }, [isSearching, allEmployeesData, employees, loadedEmployees, empPageData]);
 
   const filteredEmployees = useMemo(() => safeEmployees.filter(emp => {
     const matchesSearch = !search || 
       emp.name?.toLowerCase().includes(search.toLowerCase()) || 
       emp.designation?.toLowerCase().includes(search.toLowerCase()) ||
-      emp.employee_barcode?.toLowerCase().includes(search.toLowerCase());
+      emp.employee_barcode?.toLowerCase().includes(search.toLowerCase()) ||
+      String(emp.phone || '').toLowerCase().includes(search.toLowerCase());
       
     const matchesFilter = wageFilter === 'all' || emp.wage_type === 'piece_rate' || emp.wage_type === wageFilter;
     
@@ -108,15 +147,42 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
   }), [safeEmployees, search, wageFilter]);
 
   useEffect(() => {
-    setPage(1);
+    setVisibleCount(PER_PAGE);
   }, [search, wageFilter]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredEmployees.length / PER_PAGE));
-  const safePage = Math.min(page, totalPages);
-  const pagedEmployees = useMemo(
-    () => filteredEmployees.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE),
-    [filteredEmployees, safePage]
+  const totalEmployees = isSearching ? filteredEmployees.length : (empPageData?.total ?? safeEmployees.length);
+  const hasMoreServer = !isSearching && (
+    (totalEmployees > 0 && loadedEmployees.length < totalEmployees && empPageData?.has_more !== false) ||
+    (empPageData?.has_more === true && loadedEmployees.length > 0)
   );
+  const hasMoreLocal = visibleCount < filteredEmployees.length;
+  const hasMore = hasMoreServer || hasMoreLocal;
+
+  const pagedEmployees = useMemo(
+    () => filteredEmployees.slice(0, visibleCount),
+    [filteredEmployees, visibleCount]
+  );
+
+  useEffect(() => {
+    if (loading || !hasMore || empPageFetching) return;
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          if (hasMoreLocal) {
+            setVisibleCount((c) => c + PER_PAGE);
+          } else if (hasMoreServer) {
+            setPage((p) => p + 1);
+            setVisibleCount((c) => c + PER_PAGE);
+          }
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loading, hasMore, hasMoreLocal, hasMoreServer, empPageFetching, loadedEmployees.length, visibleCount]);
 
   return (
     <SpotlightCard variants={fadeUpItem} className="p-0 bg-white shadow-xl rounded-3xl overflow-hidden mt-8" style={{ border: '1px solid rgba(200,131,74,0.15)' }} spotlightColor="rgba(200,131,74,0.04)">
@@ -124,7 +190,7 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
         <h3 className="text-lg font-extrabold flex items-center gap-2" style={{ color: '#2d1f0e' }}>
           <Users className="w-5 h-5" style={{ color: '#c8834a' }} /> Factory Workers Directory
           <span className="text-xs font-black px-2 py-0.5 rounded-full" style={{ background: '#faf6f0', color: '#a86022', border: '1px solid rgba(200,131,74,0.2)' }}>
-            {filteredEmployees.length}
+            {totalEmployees}
           </span>
         </h3>
         <div className="flex items-center gap-3">
@@ -173,7 +239,7 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
                 {(canEdit || canDelete) && <th className="p-3 pr-5 text-right whitespace-nowrap">Actions</th>}
               </tr>
             </thead>
-            <motion.tbody key={safePage} variants={rowStagger} initial="hidden" animate="show">
+            <motion.tbody variants={rowStagger} initial="hidden" animate="show">
               {pagedEmployees.length === 0 ? (
                 <tr>
                   <td colSpan={canSeeSalary ? 6 : 5} className="py-14 text-center font-semibold" style={{ color: '#9a7a5a' }}>
@@ -270,9 +336,14 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
           </table>
         </div>
       )}
-      {!loading && totalPages > 1 && (
-        <div className="px-5 py-3 border-t" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
-          <Paginator page={safePage} totalPages={totalPages} setPage={setPage} total={filteredEmployees.length} perPage={PER_PAGE} />
+      {!loading && (
+        <div ref={loadMoreRef} className="px-5 py-3 border-t flex items-center justify-between text-xs font-semibold text-slate-400" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
+          <span>
+            Showing {pagedEmployees.length} of {totalEmployees} workers
+          </span>
+          {(empPageFetching || (isSearching && allEmpFetching)) ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#c8834a]" />
+          ) : null}
         </div>
       )}
 

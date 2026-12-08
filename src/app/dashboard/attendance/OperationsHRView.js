@@ -1,11 +1,11 @@
 // operation and hr view code
 'use client';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Activity, Filter, CheckCircle2, RefreshCw, Loader2, Users, Edit2, AlertTriangle, X, Save } from 'lucide-react';
 import SpotlightCard from '@/components/SpotlightCard';
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertBanner, Badge, fmtTime, fmtDate, Paginator } from './shared';
-import { useGetAttendanceTodayQuery, useUpdateAttendanceMutation, useDeleteAttendanceMutation } from '@/store/slices/attendanceApiSlice';
+import { AlertBanner, Badge, fmtTime, fmtDate } from './shared';
+import { useGetAttendanceTodayPageQuery, useUpdateAttendanceMutation, useDeleteAttendanceMutation } from '@/store/slices/attendanceApiSlice';
 
 // Factory clock is IST (fixed +05:30, no DST) — the same zone fmtTime displays in.
 const istHHMM = (iso) => (iso
@@ -17,6 +17,9 @@ const istToIso = (ymd, hhmm) => new Date(`${ymd}T${hhmm}:00+05:30`).toISOString(
 export default function OperationsHRView({ workers = [] }) {
  const [alert, setAlert] = useState(null);
  const [page, setPage] = useState(1);
+ const [loadedRoster, setLoadedRoster] = useState([]);
+ const [visibleCount, setVisibleCount] = useState(10);
+ const loadMoreRef = useRef(null);
  const [filter, setFilter] = useState('all');
  const [filterOpen, setFilterOpen] = useState(false);
  const PER_PAGE = 10;
@@ -30,7 +33,34 @@ export default function OperationsHRView({ workers = [] }) {
  const [deleteReason, setDeleteReason] = useState('');
 
    // --- RTK QUERY HOOKS ---
-  const { data: roster = [], isLoading: rosterLoading, refetch: refetchRoster } = useGetAttendanceTodayQuery();
+  const { data: rosterPageData, isLoading: rosterLoading, isFetching: rosterFetching, refetch: refetchRosterApi } = useGetAttendanceTodayPageQuery({
+    limit: PER_PAGE,
+    offset: (page - 1) * PER_PAGE,
+  });
+
+  useEffect(() => {
+    const items = rosterPageData?.items;
+    if (!Array.isArray(items)) return;
+    setLoadedRoster((prev) => {
+      if (page === 1) return items;
+      const seen = new Set(prev.map((r) => r.id));
+      const next = [...prev];
+      for (const r of items) {
+        if (!seen.has(r.id)) {
+          seen.add(r.id);
+          next.push(r);
+        }
+      }
+      return next;
+    });
+  }, [rosterPageData, page]);
+
+  const roster = loadedRoster;
+  const refetchRoster = () => {
+    setPage(1);
+    setVisibleCount(PER_PAGE);
+    refetchRosterApi();
+  };
   const showAlert = (type, message) => {
     setAlert({ type, message });
     if (type === 'success') setTimeout(() => setAlert(null), 5000);
@@ -125,8 +155,33 @@ export default function OperationsHRView({ workers = [] }) {
  return rows;
  }, [roster, filter]);
 
- const paginated = useMemo(() => filteredRoster.slice((page - 1) * PER_PAGE, page * PER_PAGE), [filteredRoster, page]);
- const totalPages = Math.ceil(filteredRoster.length / PER_PAGE);
+ const totalRoster = rosterPageData?.total ?? filteredRoster.length;
+ const hasMoreServer = totalRoster > 0 && loadedRoster.length < totalRoster && (rosterPageData?.has_more !== false);
+ const hasMoreLocal = visibleCount < filteredRoster.length;
+ const hasMore = hasMoreServer || hasMoreLocal;
+
+ const paginated = useMemo(() => filteredRoster.slice(0, visibleCount), [filteredRoster, visibleCount]);
+
+ useEffect(() => {
+   if (!hasMore || rosterFetching) return;
+   const el = loadMoreRef.current;
+   if (!el) return;
+   const observer = new IntersectionObserver(
+     (entries) => {
+       if (entries[0]?.isIntersecting) {
+         if (hasMoreLocal) {
+           setVisibleCount((c) => c + PER_PAGE);
+         } else if (hasMoreServer) {
+           setPage((p) => p + 1);
+           setVisibleCount((c) => c + PER_PAGE);
+         }
+       }
+     },
+     { rootMargin: '120px' }
+   );
+   observer.observe(el);
+   return () => observer.disconnect();
+ }, [hasMore, hasMoreLocal, hasMoreServer, rosterFetching, loadedRoster.length, visibleCount]);
 
  return (
  <motion.div className="space-y-6">
@@ -137,7 +192,7 @@ export default function OperationsHRView({ workers = [] }) {
  <h3 className="text-lg font-extrabold flex items-center gap-2" style={{ color: '#2d1f0e' }}>
  <Activity className="w-5 h-5" style={{ color: '#c8834a' }} /> Today&apos;s Roster
  <span className="text-xs font-black px-2 py-0.5 rounded-full ml-1" style={{ background: '#faf6f0', color: '#a86022', border: '1px solid rgba(200,131,74,0.2)' }}>
- {roster.length} Live
+ {totalRoster} Live
  </span>
  </h3>
  <div className="flex items-center gap-2">
@@ -155,7 +210,7 @@ export default function OperationsHRView({ workers = [] }) {
  {filterOpen && (
  <div className="absolute left-0 sm:left-auto sm:right-0 mt-1 w-36 bg-white rounded-xl shadow-lg z-20 overflow-hidden" style={{ border: '1px solid rgba(200,131,74,0.2)' }}>
  {['all', 'active', 'late'].map((f) => (
- <button key={f} onClick={() => { setFilter(f); setPage(1); setFilterOpen(false); }}
+ <button key={f} onClick={() => { setFilter(f); setVisibleCount(PER_PAGE); setFilterOpen(false); }}
  className="w-full text-left px-4 py-2.5 text-xs font-black transition-colors flex items-center justify-between"
  style={{
  background: filter === f ? '#fff9f0' : 'transparent',
@@ -244,7 +299,14 @@ export default function OperationsHRView({ workers = [] }) {
  </motion.tbody>
  </table>
  </div>
- <Paginator page={page} totalPages={totalPages} setPage={setPage} total={filteredRoster.length} perPage={PER_PAGE} />
+ <div ref={loadMoreRef} className="pt-2 flex items-center justify-between text-xs font-semibold text-slate-400">
+   <span>
+     Showing {paginated.length} of {filter === 'all' ? totalRoster : filteredRoster.length} records
+   </span>
+   {rosterFetching ? (
+     <Loader2 className="w-3.5 h-3.5 animate-spin text-[#c8834a]" />
+   ) : null}
+ </div>
  </>
  )}
  </SpotlightCard>

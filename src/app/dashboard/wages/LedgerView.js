@@ -1,6 +1,6 @@
 // wages page ledger view code
 'use client';
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   useLazyGetWageLedgerQuery,
@@ -14,7 +14,6 @@ import { Loader2, History, Warehouse, Calendar, ChevronRight, RefreshCw, Search,
 import * as XLSX from 'xlsx';
 import SpotlightCard from '@/components/SpotlightCard';
 import { SearchCombobox, SimpleSelect, StatusBadge, Money, PortalPillSelect } from './shared';
-import { Paginator } from '../attendance/shared';
 
 export default function LedgerView({ isActive }) {
   const [runs, setRuns] = useState([]);
@@ -40,20 +39,127 @@ export default function LedgerView({ isActive }) {
   // Per Piece tab only: column-wise filters, on top of the free-text search above.
   const [pieceFilterStage, setPieceFilterStage] = useState('');
   const [pieceFilterEmployee, setPieceFilterEmployee] = useState('');
-  const [empPage, setEmpPage] = useState(1);
-  const [piecePage, setPiecePage] = useState(1);
+  const [empVisibleCount, setEmpVisibleCount] = useState(10);
+  const [loadingMorePieces, setLoadingMorePieces] = useState(false);
+  const [loadingAllPieces, setLoadingAllPieces] = useState(false);
+  const detailScrollRef = useRef(null);
+  const empLoadMoreRef = useRef(null);
+  const pieceLoadMoreRef = useRef(null);
+  const loadingMorePiecesRef = useRef(false);
   const EMP_PER_PAGE = 10;
   const PIECE_PER_PAGE = 15;
 
   useEffect(() => {
-    setEmpPage(1);
-    setPiecePage(1);
+    setEmpVisibleCount(EMP_PER_PAGE);
   }, [detailSearch, detailTab, pieceFilterStage, pieceFilterEmployee, selectedRun]);
+
   const [triggerGetWageLedger] = useLazyGetWageLedgerQuery();
   const [triggerGetWageOrders] = useLazyGetWageOrdersQuery();
   const [triggerGetWageStyles] = useLazyGetWageStylesQuery();
   const [triggerGetWageRunBreakdown] = useLazyGetWageRunBreakdownQuery();
   const [triggerGetWageRunPieces] = useLazyGetWageRunPiecesQuery();
+
+  const hasMorePieces = Boolean(
+    runPieces &&
+    typeof runPieces.total === 'number' &&
+    (runPieces.items?.length || 0) < runPieces.total
+  );
+
+  const loadMorePieces = useCallback(async () => {
+    if (!selectedRun || loadingMorePiecesRef.current || !runPieces) return;
+    const currentItems = runPieces.items || [];
+    const total = typeof runPieces.total === 'number' ? runPieces.total : currentItems.length;
+    if (currentItems.length >= total) return;
+
+    loadingMorePiecesRef.current = true;
+    setLoadingMorePieces(true);
+    try {
+      const next = await triggerGetWageRunPieces({
+        runId: selectedRun.run_id,
+        limit: PIECE_PER_PAGE,
+        offset: currentItems.length,
+      }).unwrap();
+      const nextItems = next?.items || [];
+      setRunPieces((prev) => {
+        if (!prev) return next;
+        const existing = prev.items || [];
+        const seen = new Set(
+          existing.map((p) => p.piece_id ?? `${p.piece_code || ''}|${p.operation_code || ''}|${p.employee_barcode || ''}`)
+        );
+        const merged = [...existing];
+        for (const item of nextItems) {
+          const key = item.piece_id ?? `${item.piece_code || ''}|${item.operation_code || ''}|${item.employee_barcode || ''}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            merged.push(item);
+          }
+        }
+        return { ...prev, ...next, items: merged };
+      });
+    } catch {
+      // ignore transient pagination error
+    } finally {
+      loadingMorePiecesRef.current = false;
+      setLoadingMorePieces(false);
+    }
+  }, [selectedRun, runPieces, triggerGetWageRunPieces]);
+
+  useEffect(() => {
+    if (!selectedRun || detailTab !== 'pieces') return;
+    const isFilteringPieces = Boolean(detailSearch.trim() || pieceFilterStage || pieceFilterEmployee);
+    if (!isFilteringPieces || !hasMorePieces || loadingAllPieces) return;
+
+    let cancelled = false;
+    setLoadingAllPieces(true);
+    triggerGetWageRunPieces({
+      runId: selectedRun.run_id,
+      limit: Math.max(runPieces?.total || 500, 500),
+      offset: 0,
+    })
+      .unwrap()
+      .then((allData) => {
+        if (!cancelled && allData) setRunPieces(allData);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingAllPieces(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRun, detailTab, detailSearch, pieceFilterStage, pieceFilterEmployee, hasMorePieces, loadingAllPieces, runPieces?.total, triggerGetWageRunPieces]);
+
+  useEffect(() => {
+    if (detailTab !== 'employee') return;
+    const node = empLoadMoreRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setEmpVisibleCount((prev) => prev + EMP_PER_PAGE);
+        }
+      },
+      { root: detailScrollRef.current, rootMargin: '80px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [detailTab, empVisibleCount, selectedRun, detailSearch]);
+
+  useEffect(() => {
+    if (detailTab !== 'pieces' || !hasMorePieces) return;
+    const node = pieceLoadMoreRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          loadMorePieces();
+        }
+      },
+      { root: detailScrollRef.current, rootMargin: '80px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [detailTab, hasMorePieces, loadMorePieces]);
 
    const loadLedger = (background = false) => {
     if (background) setIsRefreshing(true); else setLoading(true);
@@ -119,7 +225,7 @@ export default function LedgerView({ isActive }) {
     try {
       const [bd, pieces] = await Promise.all([
         triggerGetWageRunBreakdown(run.run_id).unwrap(),
-        triggerGetWageRunPieces({ runId: run.run_id, limit: 200 }).unwrap(),
+        triggerGetWageRunPieces({ runId: run.run_id, limit: PIECE_PER_PAGE, offset: 0 }).unwrap(),
       ]);
       setRunBreakdown(bd);
       setRunPieces(pieces);
@@ -191,13 +297,9 @@ export default function LedgerView({ isActive }) {
     (!pieceFilterEmployee || p.employee_name === pieceFilterEmployee)
   );
 
-  const empTotalPages = Math.max(1, Math.ceil(filteredByEmployee.length / EMP_PER_PAGE));
-  const safeEmpPage = Math.min(empPage, empTotalPages);
-  const pagedEmployees = filteredByEmployee.slice((safeEmpPage - 1) * EMP_PER_PAGE, safeEmpPage * EMP_PER_PAGE);
-
-  const pieceTotalPages = Math.max(1, Math.ceil(filteredPieces.length / PIECE_PER_PAGE));
-  const safePiecePage = Math.min(piecePage, pieceTotalPages);
-  const pagedPieces = filteredPieces.slice((safePiecePage - 1) * PIECE_PER_PAGE, safePiecePage * PIECE_PER_PAGE);
+  const visibleEmployees = filteredByEmployee.slice(0, empVisibleCount);
+  const hasMoreEmployees = empVisibleCount < filteredByEmployee.length;
+  const totalPiecesCount = typeof runPieces?.total === 'number' ? runPieces.total : filteredPieces.length;
 
   const handleDownloadFiltered = () => {
     if (!selectedRun) return;
@@ -403,7 +505,7 @@ export default function LedgerView({ isActive }) {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 sm:p-8">
+            <div ref={detailScrollRef} className="flex-1 overflow-y-auto p-6 sm:p-8">
               {detailsLoading ? (
                 <div className="flex justify-center py-16"><Loader2 className="w-8 h-8 animate-spin" style={{ color: '#c8834a' }} /></div>
               ) : (
@@ -449,7 +551,7 @@ export default function LedgerView({ isActive }) {
 
                   {detailTab === 'employee' && (
                     <div className="space-y-3">
-                      {pagedEmployees.map((e, i) => (
+                      {visibleEmployees.map((e, i) => (
                         <div key={i} className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex justify-between items-center">
                           <div>
                             <h5 className="font-black text-base text-slate-800">{e.employee_name || 'Worker'}</h5>
@@ -459,8 +561,12 @@ export default function LedgerView({ isActive }) {
                         </div>
                       ))}
                       {filteredByEmployee.length === 0 && <p className="text-sm font-bold text-slate-400 text-center py-6">{searchNorm ? 'No matches.' : 'No data.'}</p>}
-                      {empTotalPages > 1 && (
-                        <Paginator page={safeEmpPage} totalPages={empTotalPages} setPage={setEmpPage} total={filteredByEmployee.length} perPage={EMP_PER_PAGE} />
+                      {filteredByEmployee.length > 0 && (
+                        <div ref={empLoadMoreRef} className="pt-2 pb-1 flex items-center justify-between text-xs font-bold text-slate-400">
+                          <span>
+                            Showing {visibleEmployees.length} of {filteredByEmployee.length} employees
+                          </span>
+                        </div>
                       )}
                     </div>
                   )}
@@ -496,7 +602,7 @@ export default function LedgerView({ isActive }) {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {pagedPieces.map((p, i) => (
+                            {filteredPieces.map((p, i) => (
                               <tr key={i}>
                                 <td className="py-2.5 px-3 font-mono font-bold text-slate-700">{p.piece_code}</td>
                                 <td className="py-2.5 px-3 font-bold text-slate-500">{p.operation_label || p.operation_code}</td>
@@ -509,8 +615,15 @@ export default function LedgerView({ isActive }) {
                           </tbody>
                         </table>
                       </div>
-                      {pieceTotalPages > 1 && (
-                        <Paginator page={safePiecePage} totalPages={pieceTotalPages} setPage={setPiecePage} total={filteredPieces.length} perPage={PIECE_PER_PAGE} />
+                      {(filteredPieces.length > 0 || hasMorePieces) && (
+                        <div ref={pieceLoadMoreRef} className="pt-2 pb-1 flex items-center justify-between text-xs font-bold text-slate-400">
+                          <span>
+                            Showing {filteredPieces.length} of {totalPiecesCount} pieces
+                          </span>
+                          {(loadingMorePieces || loadingAllPieces) ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#c8834a]" />
+                          ) : null}
+                        </div>
                       )}
                     </div>
                   )}

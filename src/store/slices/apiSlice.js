@@ -441,8 +441,8 @@ export const apiSlice = createApi({
       query: ({ runId, styleCode, limit, offset }) => {
         const qs = new URLSearchParams();
         if (styleCode) qs.append('style_code', styleCode);
-        if (limit) qs.append('limit', limit);
-        if (offset) qs.append('offset', offset);
+        if (limit !== undefined && limit !== null) qs.append('limit', limit);
+        if (offset !== undefined && offset !== null) qs.append('offset', offset);
         return `/api/v1/wages/runs/${encodeURIComponent(runId)}/pieces${qs.toString() ? `?${qs.toString()}` : ''}`;
       },
       providesTags: ['WageRun']
