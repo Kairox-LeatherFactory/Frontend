@@ -1,19 +1,38 @@
 //  production logger,wages page and login page apislice
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
+import { logout } from './authSlice';
+
+const rawBaseQuery = fetchBaseQuery({
+  baseUrl: '',
+  prepareHeaders: (headers, { getState }) => {
+    const token = getState().auth?.token || (typeof window !== 'undefined' ? localStorage.getItem('kairox_token') : null);
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+    return headers;
+  },
+});
+
+const baseQueryWithReauth = async (args, api, extraOptions) => {
+  const result = await rawBaseQuery(args, api, extraOptions);
+  const url = typeof args === 'string' ? args : args?.url || '';
+  if (result?.error?.status === 401 && !url.includes('/auth/login')) {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('kairox_user');
+      localStorage.removeItem('kairox_token');
+      localStorage.removeItem('kairox_user_name');
+      api.dispatch(logout());
+      if (window.location.pathname !== '/') {
+        window.location.replace('/');
+      }
+    }
+  }
+  return result;
+};
 
 export const apiSlice = createApi({
   reducerPath: 'api',
-  baseQuery: fetchBaseQuery({
-    baseUrl: '',
-    prepareHeaders: (headers, { getState }) => {
-
-      const token = getState().auth?.token || localStorage.getItem('kairox_token');
-      if (token) {
-        headers.set('Authorization', `Bearer ${token}`);
-      }
-      return headers;
-    },
-  }),
+  baseQuery: baseQueryWithReauth,
   tagTypes: ['Attendance', 'Employee', 'SKU', 'Piece',
     'Store', 'StoreList', 'StoreSubstitutions',
     'AccessorySpec', 'AccessoryRequirement',
