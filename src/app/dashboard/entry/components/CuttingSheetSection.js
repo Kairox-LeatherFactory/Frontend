@@ -23,6 +23,7 @@ import {
 import { useGetAttendanceTodayQuery } from '@/store/slices/attendanceApiSlice';
 import { useDispatch } from 'react-redux';
 import { setMessages } from '@/store/slices/entrySlice';
+import { localDateStr, localDateOf } from '@/lib/localDate';
 
 const toastListeners = new Set();
 
@@ -57,12 +58,13 @@ export default function CuttingSheetSection() {
   const [fetchStyles, { data: stylesData }] = useLazyGetClientStylesQuery();
   const stylesList = Array.isArray(stylesData) ? stylesData : stylesData?.items || [];
 
-  // Persist selections in localStorage so user doesn't lose state on refresh or navigation
+  // THE HEADER DATE ALWAYS OPENS ON TODAY (local). It used to be restored from
+  // localStorage, so the morning after, the grid opened on YESTERDAY: the
+  // past-date view, which showed no draft rows and looked like "the sheet will
+  // not generate". Style / article / colour are still remembered below.
   const [workDate, setWorkDate] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('cs_workDate') || new Date().toISOString().slice(0, 10);
-    }
-    return new Date().toISOString().slice(0, 10);
+    try { localStorage.removeItem('cs_workDate'); } catch { /* storage blocked */ }
+    return localDateStr();
   });
 
   const [styleId, setStyleId] = useState(() => {
@@ -95,12 +97,11 @@ export default function CuttingSheetSection() {
   // Save changes to localStorage
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      if (workDate) localStorage.setItem('cs_workDate', workDate);
       if (styleId) localStorage.setItem('cs_styleId', styleId);
       if (colour) localStorage.setItem('cs_colour', colour);
       if (selectedArticle) localStorage.setItem('cs_article', selectedArticle);
     }
-  }, [workDate, styleId, colour, selectedArticle]);
+  }, [styleId, colour, selectedArticle]);
 
   // Material spec: fires only when a style is selected
   const [fetchSpec, { data: specData }] = useLazyGetStyleMaterialSpecQuery();
@@ -368,11 +369,20 @@ export default function CuttingSheetSection() {
     }
   };
 
-  // Sync loaded grid rows (filtered by Article, Colour, workDate & status rules)
+  // Sync loaded grid rows (filtered by Article, Colour and the header date).
+  //
+  // A DRAFT ROW IS NEVER HIDDEN. It is open work — leather not yet signed off —
+  // and the old rules hid it on any date that was not "today" (computed in UTC,
+  // so "today" itself moved with the PC's region). Two visible failures came
+  // from that: (1) the morning after, the header still on yesterday, the grid
+  // showed nothing and Generate had nothing left to create, so the sheet looked
+  // broken; (2) changing a row's DATE cell and pressing Enter PATCHed it and the
+  // re-filter dropped it instantly — the row was saved, just no longer shown.
+  //
+  // The header date only narrows FINISHED rows (approved / logged): those show
+  // on the day they were dated, approved or logged — the cutting-history view.
   useEffect(() => {
     if (accumulatedGridData?.rows && Array.isArray(accumulatedGridData.rows)) {
-      const todayStr = new Date().toISOString().slice(0, 10);
-
       const filtered = accumulatedGridData.rows.filter(r => {
         // Article & Colour filter (if selected in top bar)
         if (selectedArticle && r.article && r.article.toLowerCase() !== selectedArticle.toLowerCase()) {
@@ -382,45 +392,13 @@ export default function CuttingSheetSection() {
           return false;
         }
 
-        if (!workDate) return true;
+        const isFinished = r.status === 'APPROVED' || r.status === 'ISSUED' || r.status === 'LOGGED';
+        if (!isFinished || !workDate) return true;
 
-        const rowDate = (r.work_date || r.date || '').slice(0, 10);
-        const approvedDate = (r.approved_at || r.logged_at || '').slice(0, 10);
-        const updatedDate = (r.updated_at || r.reopened_at || '').slice(0, 10);
-        const isApproved = r.status === 'APPROVED' || r.status === 'ISSUED' || r.status === 'LOGGED';
-        const isReopened = r.status === 'REOPENED';
-
-        // Calculate the "effective" date for this row based on its latest major action
-        let effectiveDate = rowDate;
-        if (isApproved && approvedDate) {
-          effectiveDate = approvedDate;
-        } else if (isReopened && updatedDate) {
-          effectiveDate = updatedDate;
-        }
-
-        // Rule 1: Future date selected -> EMPTY (0 rows)
-        if (workDate > todayStr) {
-          return false;
-        }
-
-        // Rule 2: Past date selected -> Show ONLY if the row's effective action happened on this exact past date
-        if (workDate < todayStr) {
-          return effectiveDate === workDate && (isReopened || isApproved);
-        }
-
-        // Rule 3: Today's date selected ->
-        if (workDate === todayStr) {
-          // If it was created/approved/reopened TODAY, show it.
-          if (effectiveDate === todayStr) return true;
-
-          // If its effective date is in the past, only show it if it's an active (carried forward) task
-          if (effectiveDate < todayStr) {
-            if (!isApproved) return true; // Drafts and old Reopened rows carry forward
-          }
-          return false;
-        }
-
-        return false;
+        const rowDate = String(r.work_date || r.date || '').slice(0, 10);
+        return rowDate === workDate
+          || localDateOf(r.approved_at) === workDate
+          || localDateOf(r.logged_at) === workDate;
       });
 
       setRows(filtered);
@@ -463,10 +441,17 @@ export default function CuttingSheetSection() {
           }));
 
 
-          setRows(prev => {
-            const existingIds = new Set(prev.map(r => r.row_id || r.id));
+          // Into the SOURCE list, not just the rendered one. Appending to `rows`
+          // only meant the next re-filter (any cell edit, any header change)
+          // rebuilt `rows` from the source and the new rows vanished.
+          setAccumulatedGridData(prev => {
+            const existingIds = new Set(prev.rows.map(r => r.row_id || r.id));
             const uniqueFresh = freshEmptyRows.filter(r => !existingIds.has(r.row_id || r.id));
-            return [...prev, ...uniqueFresh];
+            return {
+              ...prev,
+              rows: [...prev.rows, ...uniqueFresh],
+              total: (prev.total || prev.rows.length) + uniqueFresh.length,
+            };
           });
 
           const createdThisBatch = res.created || res.rows.length;
@@ -841,23 +826,19 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
   const [rcNo, setRcNo] = useState(row.rc_no || row.rc_number || '');
   const [sizeVal, setSizeVal] = useState(row.size || row.size_name || '');
 
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const rawRowDate = (row.work_date || row.date || '').slice(0, 10);
   const isLocked = row.status === 'APPROVED' || row.status === 'ISSUED' || row.status === 'LOGGED';
 
-  const defaultDate = (workDate === todayStr && rawRowDate < todayStr && !isLocked)
-    ? todayStr
-    : (rawRowDate || workDate || todayStr);
-
-  const [dateVal, setDateVal] = useState(defaultDate);
+  // THE DATE CELL SHOWS WHAT IS STORED — the day this garment is/was cut (the
+  // Excel's DATE column; it is printed on the sheet and not used by payroll —
+  // the production log carries its own work_date). It used to DISPLAY today for
+  // any older draft while the row still held the old day, and the first blur
+  // then silently PATCHed today over it.
+  const storedRowDate = String(row.work_date || row.date || '').slice(0, 10);
+  const [dateVal, setDateVal] = useState(storedRowDate || workDate || localDateStr());
 
   useEffect(() => {
-    const curDate = (row.work_date || row.date || '').slice(0, 10);
-    const calculated = (workDate === todayStr && curDate < todayStr && !isLocked)
-      ? todayStr
-      : (curDate || workDate || todayStr);
-    setDateVal(calculated);
-  }, [row.work_date, row.date, workDate, isLocked, todayStr]);
+    setDateVal(storedRowDate || workDate || localDateStr());
+  }, [storedRowDate, workDate]);
 
   useEffect(() => {
     setRcNo(row.rc_no || row.rc_number || '');
@@ -984,7 +965,14 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
   const handleRowCellBlur = async (field, value) => {
     if (isLocked) return;
     const trimmed = value.trim();
-    if (trimmed === (row[field] || '')) return; // No change
+    const current = field === 'work_date' ? storedRowDate : (row[field] || '');
+    if (trimmed === current) return; // No change
+    // An emptied date input is not "clear the date" — the backend ignores null
+    // on PATCH anyway. Put the stored value back instead of sending "".
+    if (field === 'work_date' && !trimmed) {
+      setDateVal(storedRowDate || workDate || localDateStr());
+      return;
+    }
 
     try {
       const payload = { [field]: trimmed };
@@ -1091,6 +1079,7 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
           value={dateVal}
           disabled={isLocked}
           onChange={(e) => setDateVal(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
           onBlur={(e) => handleRowCellBlur('work_date', e.target.value)}
           className="w-full h-9 px-1 text-center font-bold text-slate-700 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-slate-300"
         />
