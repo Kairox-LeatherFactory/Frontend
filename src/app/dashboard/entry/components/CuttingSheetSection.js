@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import JsBarcode from 'jsbarcode';
 import { Scissors, Loader2, FileSpreadsheet, LockOpen, Check, Barcode, Printer, ArrowUp, CheckCircle2, Clock, History, ChevronDown, ChevronUp } from 'lucide-react';
@@ -31,6 +31,9 @@ import {
 } from '@/lib/cuttingRowFilter';
 
 const toastListeners = new Set();
+
+// `isMounted` without a mount effect (false on a server render, true on the client).
+const subscribeNoop = () => () => {};
 
 // const toast = {
 //   success: (msg) => toastListeners.forEach(fn => fn({ type: 'success', message: msg })),
@@ -150,7 +153,10 @@ export default function CuttingSheetSection() {
   const toast = useLoggerToast();
   // -- Lazy queries: fire only when dropdown is focused/opened --
   const [fetchLots, { data: lots }] = useLazyGetMaterialLotsQuery();
-  const lotsList = Array.isArray(lots) ? lots : lots?.lots || lots?.items || [];
+  const lotsList = useMemo(
+    () => (Array.isArray(lots) ? lots : lots?.lots || lots?.items || []),
+    [lots]
+  );
   const [fetchStyles, { data: stylesData }] = useLazyGetClientStylesQuery();
   const stylesList = Array.isArray(stylesData) ? stylesData : stylesData?.items || [];
 
@@ -247,29 +253,46 @@ export default function CuttingSheetSection() {
     colours: [],
     present_cutters: []
   });
-  const [isFetchingGrid, setIsFetchingGrid] = useState(false);
+  // Starts true when a remembered style will load straight away (the effect
+  // below used to raise it on its first run).
+  const [isFetchingGrid, setIsFetchingGrid] = useState(() => Boolean(styleId));
   const [gridError, setGridError] = useState(null);
 
+  // Every style / colour change starts the grid from scratch: cleared, error
+  // dropped, loading while there is a style. Done while rendering ("adjust
+  // state when a prop changes") — the batch effect below used to do it
+  // synchronously at the start of each run.
+  const [gridResetFor, setGridResetFor] = useState({ styleId, colour });
+  if (gridResetFor.styleId !== styleId || gridResetFor.colour !== colour) {
+    setGridResetFor({ styleId, colour });
+    setAccumulatedGridData({ rows: [], total: 0, colours: [], present_cutters: [] });
+    setIsFetchingGrid(Boolean(styleId));
+    setGridError(null);
+  }
+
+  // Because the grid is now cleared during render, a batch of the PREVIOUS
+  // style / colour that lands between the commit and the effect cleanup below
+  // (isCancelled) would be written into the fresh grid. Bumped at commit, this
+  // generation stops such a stale loader at once, as the old in-effect reset
+  // used to.
+  const gridGenerationRef = useRef(0);
+  useLayoutEffect(() => {
+    gridGenerationRef.current += 1;
+  }, [styleId, colour]);
+
   useEffect(() => {
-    if (!styleId) {
-      setAccumulatedGridData({ rows: [], total: 0, colours: [], present_cutters: [] });
-      setIsFetchingGrid(false);
-      setGridError(null);
-      return;
-    }
+    if (!styleId) return;
 
     let isCancelled = false;
+    const generation = gridGenerationRef.current;
+    const isStale = () => isCancelled || gridGenerationRef.current !== generation;
 
     const fetchAllGridBatches = async () => {
-      setIsFetchingGrid(true);
-      setGridError(null);
-      setAccumulatedGridData({ rows: [], total: 0, colours: [], present_cutters: [] });
-
       let currentOffset = 0;
       const batchLimit = 50;
       let hasMore = true;
 
-      while (hasMore && !isCancelled) {
+      while (hasMore && !isStale()) {
         try {
           const res = await fetchCuttingGridBatch({
             style_id: styleId,
@@ -278,7 +301,7 @@ export default function CuttingSheetSection() {
             offset: currentOffset
           }, false).unwrap();
 
-          if (isCancelled) break;
+          if (isStale()) break;
 
           const batchRows = Array.isArray(res?.rows) ? res.rows : (Array.isArray(res) ? res : []);
           const totalCount = typeof res?.total === 'number' ? res.total : 0;
@@ -304,13 +327,13 @@ export default function CuttingSheetSection() {
             hasMore = false;
           }
 
-          if (hasMore && !isCancelled) {
+          if (hasMore && !isStale()) {
             currentOffset += batchLimit;
             // ⏱ 1-second delay between 50-row batch requests
             await new Promise(resolve => setTimeout(resolve, 1000));
           }
         } catch (err) {
-          if (!isCancelled) {
+          if (!isStale()) {
             console.warn('Batch fetch cutting grid error:', err);
             setGridError(err);
           }
@@ -318,7 +341,7 @@ export default function CuttingSheetSection() {
         }
       }
 
-      if (!isCancelled) {
+      if (!isStale()) {
         setIsFetchingGrid(false);
       }
     };
@@ -523,12 +546,8 @@ export default function CuttingSheetSection() {
   const [reopenTargetRow, setReopenTargetRow] = useState(null);
   const [reopenReasonText, setReopenReasonText] = useState('');
   const [printBarcodeRow, setPrintBarcodeRow] = useState(null);
-  const [isMounted, setIsMounted] = useState(false);
+  const isMounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const [reopenRowMutation, { isLoading: isReopeningRow }] = useReopenCuttingRowMutation();
-
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
 
   const handleConfirmReopen = async () => {
     if (!reopenTargetRow) return;
@@ -1172,17 +1191,27 @@ function useCuttingRowEditor({ sNo, row, updateRowInState, presentWorkers = [], 
   const storedRowDate = String(row.work_date || row.date || '').slice(0, 10);
   const [dateVal, setDateVal] = useState(storedRowDate || workDate || localDateStr());
 
-  useEffect(() => {
+  // Re-sync the local date / R.C. No / size inputs whenever the values they
+  // come from change — done while rendering ("adjust state when a prop
+  // changes") instead of in three effects. Same triggers as those effects'
+  // deps; all compared values are primitives.
+  const [dateSyncedFrom, setDateSyncedFrom] = useState({ storedRowDate, workDate });
+  if (dateSyncedFrom.storedRowDate !== storedRowDate || dateSyncedFrom.workDate !== workDate) {
+    setDateSyncedFrom({ storedRowDate, workDate });
     setDateVal(storedRowDate || workDate || localDateStr());
-  }, [storedRowDate, workDate]);
+  }
 
-  useEffect(() => {
+  const [rcSyncedFrom, setRcSyncedFrom] = useState({ rc_no: row.rc_no, rc_number: row.rc_number });
+  if (rcSyncedFrom.rc_no !== row.rc_no || rcSyncedFrom.rc_number !== row.rc_number) {
+    setRcSyncedFrom({ rc_no: row.rc_no, rc_number: row.rc_number });
     setRcNo(row.rc_no || row.rc_number || '');
-  }, [row.rc_no, row.rc_number]);
+  }
 
-  useEffect(() => {
+  const [sizeSyncedFrom, setSizeSyncedFrom] = useState({ size: row.size, size_name: row.size_name });
+  if (sizeSyncedFrom.size !== row.size || sizeSyncedFrom.size_name !== row.size_name) {
+    setSizeSyncedFrom({ size: row.size, size_name: row.size_name });
     setSizeVal(row.size || row.size_name || '');
-  }, [row.size, row.size_name]);
+  }
 
   const sheets = row.sheets || [];
 

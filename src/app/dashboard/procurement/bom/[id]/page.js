@@ -65,17 +65,13 @@ export default function BOMReviewPage() {
     return { ...res, items: res.items || res.bom_items || [] };
   };
 
-  // Fetches the BOM; state is only set once the request settles.
-  const fetchBom = async () => {
-    try {
-      const raw = await apiGetBom(token, id);
-      setBom(normalizeBom(raw, id));
-    } catch (e) {
-      setToast({ type: 'error', msg: e.message });
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Fetches the BOM. State is only set in the promise callbacks, once the request
+  // settles, so the effect below never sets state synchronously by calling this.
+  const fetchBom = () =>
+    apiGetBom(token, id)
+      .then((raw) => setBom(normalizeBom(raw, id)))
+      .catch((e) => setToast({ type: 'error', msg: e.message }))
+      .finally(() => setLoading(false));
 
   const load = async () => {
     setLoading(true);

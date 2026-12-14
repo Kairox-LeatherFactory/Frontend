@@ -11,10 +11,11 @@ export default function Notifications() {
   const [rows, setRows] = useState(null);
 
   // Memoised on token so the effect below still re-runs only when the token changes.
-  const load = useCallback(async () => {
-    const res = await apiGetNotifications(token);
-    setRows(res.notifications);
-  }, [token]);
+  // Rows are set in the promise callback, once the request resolves.
+  const load = useCallback(
+    () => apiGetNotifications(token).then((res) => setRows(res.notifications)),
+    [token]
+  );
 
   useEffect(() => {
     load();

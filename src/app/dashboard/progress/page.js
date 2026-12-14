@@ -59,16 +59,45 @@ export default function StyleStageProgress() {
     triggerGetOrders().unwrap()
       .then((data) => setOrderOptions(Array.isArray(data) ? data : []))
       .catch(() => setOrderOptions([]));
-  }, []);
+  }, [triggerGetOrders]);
+
+  // Selection resets for each level are adjusted during render when that
+  // level's selection changes; the effects below only fetch.
+  // Order changed -> clear the lower levels.
+  const [prevOrderId, setPrevOrderId] = useState(selectedOrderId);
+  if (selectedOrderId !== prevOrderId) {
+    setPrevOrderId(selectedOrderId);
+    if (!selectedOrderId) {
+      setOrderDetail(null); setStyleOptions([]); setOrderStyleTree(null);
+    } else {
+      setSelectedStyleId('');
+      setSelectedPieceCode('');
+      setStyleDetail(null);
+      setPieceDetail(null);
+      setPieceOptions([]);
+    }
+  }
+  // Style (or order) changed -> clear the piece level.
+  const [prevStyleSel, setPrevStyleSel] = useState({ styleId: selectedStyleId, orderId: selectedOrderId });
+  if (selectedStyleId !== prevStyleSel.styleId || selectedOrderId !== prevStyleSel.orderId) {
+    setPrevStyleSel({ styleId: selectedStyleId, orderId: selectedOrderId });
+    if (!selectedStyleId) {
+      setStyleDetail(null); setPieceOptions([]);
+    } else {
+      setSelectedPieceCode('');
+      setPieceDetail(null);
+    }
+  }
+  // Piece cleared -> clear its detail.
+  const [prevPieceCode, setPrevPieceCode] = useState(selectedPieceCode);
+  if (selectedPieceCode !== prevPieceCode) {
+    setPrevPieceCode(selectedPieceCode);
+    if (!selectedPieceCode) setPieceDetail(null);
+  }
 
   // Order selected -> order-level analytics + the style options for it
   useEffect(() => {
-    if (!selectedOrderId) { setOrderDetail(null); setStyleOptions([]); setOrderStyleTree(null); return; }
-    setSelectedStyleId('');
-    setSelectedPieceCode('');
-    setStyleDetail(null);
-    setPieceDetail(null);
-    setPieceOptions([]);
+    if (!selectedOrderId) return;
 
       triggerGetOrderDetail(selectedOrderId).unwrap()
       .then((data) => setOrderDetail(data))
@@ -88,13 +117,11 @@ export default function StyleStageProgress() {
         setStyleOptions(Array.from(byStyle.values()));
       })
       .catch(() => setStyleOptions([]));
-  }, [selectedOrderId]);
+  }, [selectedOrderId, triggerGetOrderDetail, triggerGetOrderStyleTree, triggerGetOrderSkus]);
 
   // Style selected -> style-level progress + the piece options for it
   useEffect(() => {
-    if (!selectedStyleId) { setStyleDetail(null); setPieceOptions([]); return; }
-    setSelectedPieceCode('');
-    setPieceDetail(null);
+    if (!selectedStyleId) return;
     triggerGetStyleDetail(selectedStyleId).unwrap()
       .then((data) => setStyleDetail(data))
       .catch(() => setStyleDetail(null));
@@ -103,14 +130,14 @@ export default function StyleStageProgress() {
         .then((data) => setPieceOptions(Array.isArray(data?.items) ? data.items : []))
         .catch(() => setPieceOptions([]));
     }
-  }, [selectedStyleId, selectedOrderId]);
+  }, [selectedStyleId, selectedOrderId, triggerGetStyleDetail, triggerGetPieces]);
   // Piece selected -> full piece stage history
    useEffect(() => {
-    if (!selectedPieceCode) { setPieceDetail(null); return; }
+    if (!selectedPieceCode) return;
     triggerGetPieceDetail(selectedPieceCode).unwrap()
       .then((data) => setPieceDetail(data))
       .catch(() => setPieceDetail(null));
-  }, [selectedPieceCode]);
+  }, [selectedPieceCode, triggerGetPieceDetail]);
 
 
   // A deleted stage changes the piece's history and the style/order counts —

@@ -114,25 +114,30 @@ export default function StoreHubSection({
   }, []);
 
   // Request + result handling only; callers raise storeLoading before calling it.
-  const loadLivePieces = useCallback(async () => {
-    const request = triggerListStorePieces({ limit: 500 }).unwrap();
-    try {
-      const res = await request;
-      const items = res?.pieces || res?.items || (Array.isArray(res) ? res : []);
-      setStorePieces(items);
-      if (typeof res?.total === "number") setStoreTotal(res.total);
-    } catch (err) {
-      console.warn("[Store Hub] GET /api/v1/store/pieces:", err);
-      const msg = err?.data?.detail || err.message;
-      if (msg && String(msg).includes("401")) {
-        setErrorMsg("⚠️ Authentication 401: Token expired or role unauthorized.");
-      } else if (msg) {
-        setErrorMsg(typeof msg === "string" ? msg : "Failed to load store pieces.");
-      }
-    } finally {
-      setStoreLoading(false);
-    }
-  }, [triggerListStorePieces, setErrorMsg]);
+  // State is only set in the promise callbacks, once the request settles, so the
+  // fetch effect below never sets state synchronously by calling this.
+  const loadLivePieces = useCallback(
+    () =>
+      triggerListStorePieces({ limit: 500 }).unwrap()
+        .then((res) => {
+          const items = res?.pieces || res?.items || (Array.isArray(res) ? res : []);
+          setStorePieces(items);
+          if (typeof res?.total === "number") setStoreTotal(res.total);
+        })
+        .catch((err) => {
+          console.warn("[Store Hub] GET /api/v1/store/pieces:", err);
+          const msg = err?.data?.detail || err.message;
+          if (msg && String(msg).includes("401")) {
+            setErrorMsg("⚠️ Authentication 401: Token expired or role unauthorized.");
+          } else if (msg) {
+            setErrorMsg(typeof msg === "string" ? msg : "Failed to load store pieces.");
+          }
+        })
+        .finally(() => {
+          setStoreLoading(false);
+        }),
+    [triggerListStorePieces, setErrorMsg]
+  );
 
   const fetchLivePieces = useCallback(async () => {
     if (!token) return;

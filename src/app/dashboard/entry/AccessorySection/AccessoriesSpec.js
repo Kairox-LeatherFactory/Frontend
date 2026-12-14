@@ -39,19 +39,25 @@ export function StyleAccessoriesPanel({ styleId, canEdit, token, showToast, piec
   const [createSupplierOrder] = useCreateSupplierOrderMutation();
 
   // Request + result handling only; loading/error are raised by the caller.
-  const fetchSpec = useCallback(async () => {
-    try {
-      const data = await triggerGetStyleMaterialSpec(styleId).unwrap();
-      setSpec(data);
-      setNoAccessories(!!data.no_accessories_declared);
-      setConfirmWarnings([]);
-    } catch (e) {
-      setError(e.message || 'Failed to load material spec.');
-      setSpec(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [styleId, triggerGetStyleMaterialSpec]);
+  // State is only set in the promise callbacks, once the request settles, so the
+  // fetch effect below never sets state synchronously by calling this.
+  const fetchSpec = useCallback(
+    () =>
+      triggerGetStyleMaterialSpec(styleId).unwrap()
+        .then((data) => {
+          setSpec(data);
+          setNoAccessories(!!data.no_accessories_declared);
+          setConfirmWarnings([]);
+        })
+        .catch((e) => {
+          setError(e.message || 'Failed to load material spec.');
+          setSpec(null);
+        })
+        .finally(() => {
+          setLoading(false);
+        }),
+    [styleId, triggerGetStyleMaterialSpec]
+  );
 
   const load = useCallback(async () => {
     if (!token || !styleId) return;
@@ -313,21 +319,27 @@ export function AccessoryKitCard({ drawer, token, employee, onIssued }) {
   const [triggerBarcodeResolve] = useLazyBarcodeResolveQuery();
 
   // Request + result handling only; loading/error are raised by the caller.
-  const fetchRequirement = useCallback(async (code) => {
-    try {
-      const res = await triggerBarcodeResolve(code).unwrap();
-      const req = res?.material_requirement || res?.drawer?.material_requirement || res?.piece?.material_requirement || null;
-      setRequirement(req);
-    } catch {
-      // Not surfaced as an error — a failed lookup (e.g. a transient
-      // network issue) should read the same as "no accessory kit for this
-      // drawer," which is what the `!kitStatus` check below already
-      // renders as nothing, keeping existing drawers looking unchanged.
-      setRequirement(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [triggerBarcodeResolve]);
+  // State is only set in the promise callbacks, once the request settles, so the
+  // lookup effect below never sets state synchronously by calling this.
+  const fetchRequirement = useCallback(
+    (code) =>
+      triggerBarcodeResolve(code).unwrap()
+        .then((res) => {
+          const req = res?.material_requirement || res?.drawer?.material_requirement || res?.piece?.material_requirement || null;
+          setRequirement(req);
+        })
+        .catch(() => {
+          // Not surfaced as an error — a failed lookup (e.g. a transient
+          // network issue) should read the same as "no accessory kit for this
+          // drawer," which is what the `!kitStatus` check below already
+          // renders as nothing, keeping existing drawers looking unchanged.
+          setRequirement(null);
+        })
+        .finally(() => {
+          setLoading(false);
+        }),
+    [triggerBarcodeResolve]
+  );
 
   const load = useCallback(async () => {
     const code = drawer?.id || drawer?.drawer_code;

@@ -46,9 +46,14 @@ export default function StyleLevelCard({
     });
   }, [piecesList, search]);
 
-  useEffect(() => {
+  // Reset paging when the search text or the style changes (adjusting state during render)
+  const [prevSearch, setPrevSearch] = useState(search);
+  const [prevStyleKey, setPrevStyleKey] = useState(styleKey);
+  if (search !== prevSearch || styleKey !== prevStyleKey) {
+    setPrevSearch(search);
+    setPrevStyleKey(styleKey);
     setVisibleCount(PER_PAGE);
-  }, [search, styleKey]);
+  }
 
   const hasMore = visibleCount < filteredPieces.length;
   const pagedPieces = useMemo(

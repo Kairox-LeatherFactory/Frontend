@@ -1,7 +1,9 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
+
+const subscribeNoop = () => () => {};
 
 /**
  * ============================================================================
@@ -23,10 +25,8 @@ export default function ToastStack({ toasts }) {
   // 1. STATE & MOUNT CHECK
   // --------------------------------------------------------------------------
   // Tracks client hydration so portal is only mounted in browser (not SSR)
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  // (false during SSR + hydration, true on the client afterwards)
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
 
   // --------------------------------------------------------------------------
   // 2. TOAST COLOR THEMES

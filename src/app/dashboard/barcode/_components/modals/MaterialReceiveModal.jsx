@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { X, Truck, AlertTriangle, Loader2, CheckCircle2 } from 'lucide-react';
 import AnimatedModal from '@/components/AnimatedModal';
 import { apiReceiveMaterials } from '@/lib/api';
@@ -21,19 +21,22 @@ export default function MaterialReceiveModal({ open, onClose, lot, token, showTo
   // --------------------------------------------------------------------------
   // 1. STATE VARIABLES
   // --------------------------------------------------------------------------
-  const [materialLotId, setMaterialLotId] = useState(lot?.lot_id || '');
+  // (initial value = what the old mount-time sync produced)
+  const [materialLotId, setMaterialLotId] = useState(lot ? lot.lot_id || lot.pieceCode || '' : '');
   const [supplierOrderId, setSupplierOrderId] = useState('');
   const [approvedQty, setApprovedQty] = useState('');
   const [rejectedQty, setRejectedQty] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
 
-  // Sync lot identifier when target lot changes
-  useEffect(() => {
+  // Sync lot identifier when target lot changes (adjusting state during render)
+  const [prevLot, setPrevLot] = useState(lot);
+  if (lot !== prevLot) {
+    setPrevLot(lot);
     if (lot) {
       setMaterialLotId(lot.lot_id || lot.pieceCode || '');
     }
-  }, [lot]);
+  }
 
   // --------------------------------------------------------------------------
   // 2. FORM SUBMIT HANDLER

@@ -89,10 +89,20 @@ export function SkuRow({ sku, styleId, editable, onSaved, onDeleted, token, show
     (l) => l.category === 'ACCESSORY' && l.sku_id === sku.sku_id && l.is_active !== false
   );
 
-  // Fetch stock lots when form opens or subtype changes
+  // Fetch stock lots when form opens or subtype changes.
+  // The loading flag is raised during render whenever the effect's inputs change
+  // (adjusting state during render); the effect below does the fetch.
+  const [lotsFetchDeps, setLotsFetchDeps] = useState({ showAddForm, formSubtype, token });
+  if (
+    lotsFetchDeps.showAddForm !== showAddForm ||
+    lotsFetchDeps.formSubtype !== formSubtype ||
+    lotsFetchDeps.token !== token
+  ) {
+    setLotsFetchDeps({ showAddForm, formSubtype, token });
+    if (showAddForm && token) setLotsLoading(true);
+  }
   useEffect(() => {
     if (!showAddForm || !token) return;
-    setLotsLoading(true);
     triggerGetMaterialLots({ category: 'ACCESSORY', subtype: formSubtype })
       .unwrap()
       .then((res) => setLots(res?.lots || []))

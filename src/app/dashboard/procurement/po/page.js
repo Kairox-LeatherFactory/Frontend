@@ -67,25 +67,27 @@ export default function SupplierPOPage() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  // Fetches all PO & Supplier data; state is only set once the requests settle.
-  const fetchData = async (silent) => {
-    try {
-      const [poRes, supRes, trackRes] = await Promise.all([
-        apiGetPOs(token),
-        apiGetSuppliers(token),
-        apiGetProductionTracking(token)
-      ]);
-      setPos(poRes?.purchase_orders || (Array.isArray(poRes) ? poRes : []));
-      const sups = Array.isArray(supRes) ? supRes : (supRes?.suppliers || supRes?.items || []);
-      setSuppliers(sups);
-      setTrackers(trackRes?.trackers || (Array.isArray(trackRes) ? trackRes : []));
-    } catch (err) {
-      console.error('Failed to load PO data:', err);
-      showToast('error', `Failed to load data: ${err.message}`);
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  };
+  // Fetches all PO & Supplier data. State is only set in the promise callbacks,
+  // once the requests settle, so the effect below never sets state synchronously.
+  const fetchData = (silent) =>
+    Promise.all([
+      apiGetPOs(token),
+      apiGetSuppliers(token),
+      apiGetProductionTracking(token)
+    ])
+      .then(([poRes, supRes, trackRes]) => {
+        setPos(poRes?.purchase_orders || (Array.isArray(poRes) ? poRes : []));
+        const sups = Array.isArray(supRes) ? supRes : (supRes?.suppliers || supRes?.items || []);
+        setSuppliers(sups);
+        setTrackers(trackRes?.trackers || (Array.isArray(trackRes) ? trackRes : []));
+      })
+      .catch((err) => {
+        console.error('Failed to load PO data:', err);
+        showToast('error', `Failed to load data: ${err.message}`);
+      })
+      .finally(() => {
+        if (!silent) setLoading(false);
+      });
 
   // Load all PO & Supplier data
   const loadData = async (silent = false) => {

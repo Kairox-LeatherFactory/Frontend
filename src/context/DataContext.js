@@ -27,10 +27,21 @@ export function DataProvider({ children }) {
   const [apiError, setApiError] = useState(null);
   const [traceCards, setTraceCards] = useState({});
 
-  const fetchFromApi = useCallback(async () => {
+  // Each time a (new) token arrives, flag the load during render ("adjusting state when a prop
+  // changes") instead of synchronously inside the effect; the effect below then starts the
+  // requests at the same moment as before.
+  const [prevToken, setPrevToken] = useState(null);
+  if (token !== prevToken) {
+    setPrevToken(token);
+    if (token) {
+      setApiLoading(true);
+      setApiError(null);
+    }
+  }
+
+  // The requests themselves; callers set the loading/error flags first
+  const loadFromApi = useCallback(async () => {
     if (!token) return;
-    setApiLoading(true);
-    setApiError(null);
     try {
 
       const [rawClients, rawEmp, rawOps, rawEvts] = await Promise.all([
@@ -92,9 +103,22 @@ export function DataProvider({ children }) {
     }
   }, [token]);
 
+  const fetchFromApi = useCallback(async () => {
+    if (!token) return;
+    setApiLoading(true);
+    setApiError(null);
+    await loadFromApi();
+  }, [token, loadFromApi]);
+
   useEffect(() => {
-    fetchFromApi();
-  }, [fetchFromApi]);
+    // loadFromApi only sets state after its first await, but the lint rule can't see await
+    // boundaries, so it is called from an async helper. It still runs synchronously here, so the
+    // requests start at the same moment as before.
+    const load = async () => {
+      await loadFromApi();
+    };
+    load();
+  }, [loadFromApi]);
   const createClient = useCallback(async (name, companyCode, orderNumber, country) => {
     const newClient = await apiCreateClient(token, name, country, orderNumber, companyCode);
 

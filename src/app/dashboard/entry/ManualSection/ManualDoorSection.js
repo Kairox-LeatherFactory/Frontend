@@ -61,7 +61,10 @@ export default function ManualDoorSection({
 }) {
 // Workers — already in adminApiSlice
   const { data: employeesData } = useGetEmployeesQuery();
-  const workers = Array.isArray(employeesData) ? employeesData : (employeesData?.items || []);
+  const workers = useMemo(
+    () => (Array.isArray(employeesData) ? employeesData : (employeesData?.items || [])),
+    [employeesData]
+  );
 
 // Operations — clientApiSlice (already created)
 const { data: operations = [] } = useGetOperationsQuery();
@@ -124,7 +127,10 @@ const [addScanEvent] = useAddScanEventMutation();
 
   // --- RTK QUERY HOOKS ---
   const { data: skusData = [], isLoading: skusLoading, refetch: refetchSkus } = useGetSkusQuery();
-  const fetchedSkus = skusData?.items || skusData?.skus || (Array.isArray(skusData) ? skusData : []);
+  const fetchedSkus = useMemo(
+    () => skusData?.items || skusData?.skus || (Array.isArray(skusData) ? skusData : []),
+    [skusData]
+  );
 
   const searchOp = String(selectedStage || "").toLowerCase().replace(/[^a-z]/g, "");
   const opRecord = operations?.find((o) => {
@@ -164,9 +170,12 @@ const [triggerGetPieces] = useLazyGetSkuPiecesQuery();
   useEffect(() => {
     if (skuCode) {
       const skuObj = fetchedSkus.find((s) => s.code === skuCode);
-      if (skuObj?.qty_ordered) setCuttingCount(skuObj.qty_ordered.toString());
+      // Same as setCuttingCount(...), but through the stable dispatch: the
+      // setCuttingCount wrapper is a new function every render and as a dep
+      // would re-run this (overwriting the operator's edit) on every render.
+      if (skuObj?.qty_ordered) dispatch(reduxSetCuttingCount(skuObj.qty_ordered.toString()));
     }
-  }, [skuCode, fetchedSkus]);
+  }, [skuCode, fetchedSkus, dispatch]);
     const isCutting = selectedStage === "Cutting";
   const isLining = selectedStage === "Lining";
   const lotCategoryLocal = isLining ? "LINING" : "LEATHER";

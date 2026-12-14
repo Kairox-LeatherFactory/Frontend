@@ -1,6 +1,6 @@
 // wages page run engine code
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useEffectEvent, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import {
   useLazyGetWageOrdersQuery,
@@ -19,6 +19,19 @@ import {
   Coins, Package, Scissors, Users, Trash2
 } from 'lucide-react';
 import { Toast, StatusBadge, Money, SearchCombobox } from './shared';
+
+// `mounted` via useSyncExternalStore: false on the server and during
+// hydration, true afterwards — so browser-only values (the current date)
+// are only read after mount, exactly like the old mount effects.
+const subscribeNoop = () => () => {};
+
+// Default period: first of the current month → today (same expressions as before).
+function getDefaultPeriod() {
+  const today = new Date();
+  const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+  return { start: firstDay.toISOString().split('T')[0], end: today.toISOString().split('T')[0] };
+}
+
 export default function ComputationView() {
     const [triggerGetWageOrders] = useLazyGetWageOrdersQuery();
   const [triggerGetWageStyles] = useLazyGetWageStylesQuery();
@@ -117,18 +130,37 @@ export default function ComputationView() {
 
 
 
-  useEffect(() => {
-    const today = new Date();
-    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-    setStartDate(firstDay.toISOString().split('T')[0]);
-    setEndDate(today.toISOString().split('T')[0]);
-  }, []);
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
+
+  // Fill the default dates once, right after mount (server/hydration render
+  // keeps them empty, as before).
+  const [datesDefaulted, setDatesDefaulted] = useState(false);
+  if (mounted && !datesDefaulted) {
+    setDatesDefaulted(true);
+    const period = getDefaultPeriod();
+    setStartDate(period.start);
+    setEndDate(period.end);
+  }
+
+  // Turn the option spinners on during render whenever the effect below is
+  // about to (re)fetch: after mount, and on every scope / run-finder change
+  // while a list is still empty. Null until mounted, so server/hydration
+  // markup is unchanged.
+  const optionsFetchKey = mounted ? `${scopeType}|${showRunFinder}` : null;
+  const [prevOptionsFetchKey, setPrevOptionsFetchKey] = useState(null);
+  if (optionsFetchKey !== prevOptionsFetchKey) {
+    setPrevOptionsFetchKey(optionsFetchKey);
+    if (optionsFetchKey !== null) {
+      if (orderOptions.length === 0) setOrderOptionsLoading(true);
+      if (styleOptions.length === 0) setStyleOptionsLoading(true);
+    }
+  }
 
   // Load the picker's options lazily, only once the operator actually
   // switches to that scope — no point fetching both lists up front.
-  useEffect(() => {
+  // Effect event: reads the latest lists without re-running the effect.
+  const loadMissingOptions = useEffectEvent(() => {
     if (orderOptions.length === 0) {
-      setOrderOptionsLoading(true);
       triggerGetWageOrders({}).unwrap()
         .then((data) => {
           const list = Array.isArray(data) ? data : (data?.items || data?.orders || data?.data || []);
@@ -138,7 +170,6 @@ export default function ComputationView() {
         .finally(() => setOrderOptionsLoading(false));
     }
     if (styleOptions.length === 0) {
-      setStyleOptionsLoading(true);
       triggerGetWageStyles({}).unwrap()
         .then((data) => {
           const list = Array.isArray(data) ? data : (data?.items || data?.styles || data?.data || []);
@@ -147,7 +178,9 @@ export default function ComputationView() {
         .catch(() => setStyleOptions([]))
         .finally(() => setStyleOptionsLoading(false));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
+  useEffect(() => {
+    loadMissingOptions();
   }, [scopeType, showRunFinder]);
 
   const loadBreakdown = async (runId) => {
@@ -432,7 +465,7 @@ export default function ComputationView() {
         
         {runKind === 'monthly' && (
           <p className="text-[10px] font-bold mt-3 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 w-fit">
-            Monthly runs pay salaried staff. If an Order/Style is selected, it acts as a "reference label" only.
+            Monthly runs pay salaried staff. If an Order/Style is selected, it acts as a &quot;reference label&quot; only.
           </p>
         )}
 

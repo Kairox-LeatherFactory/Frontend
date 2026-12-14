@@ -49,9 +49,19 @@ export default function LedgerView({ isActive }) {
   const EMP_PER_PAGE = 10;
   const PIECE_PER_PAGE = 15;
 
-  useEffect(() => {
+  // Reset the employee page size whenever the search / tab / filters / run
+  // change — adjusted during render instead of in an effect.
+  const [empResetDeps, setEmpResetDeps] = useState({ detailSearch, detailTab, pieceFilterStage, pieceFilterEmployee, selectedRun });
+  if (
+    empResetDeps.detailSearch !== detailSearch ||
+    empResetDeps.detailTab !== detailTab ||
+    empResetDeps.pieceFilterStage !== pieceFilterStage ||
+    empResetDeps.pieceFilterEmployee !== pieceFilterEmployee ||
+    empResetDeps.selectedRun !== selectedRun
+  ) {
+    setEmpResetDeps({ detailSearch, detailTab, pieceFilterStage, pieceFilterEmployee, selectedRun });
     setEmpVisibleCount(EMP_PER_PAGE);
-  }, [detailSearch, detailTab, pieceFilterStage, pieceFilterEmployee, selectedRun]);
+  }
 
   const [triggerGetWageLedger] = useLazyGetWageLedgerQuery();
   const [triggerGetWageOrders] = useLazyGetWageOrdersQuery();
@@ -110,7 +120,9 @@ export default function LedgerView({ isActive }) {
     if (!isFilteringPieces || !hasMorePieces || loadingAllPieces) return;
 
     let cancelled = false;
-    setLoadingAllPieces(true);
+    // Deferred by a microtask (still before the re-render it triggers, so
+    // timing and the cleanup below behave exactly as the old synchronous call).
+    Promise.resolve().then(() => setLoadingAllPieces(true));
     triggerGetWageRunPieces({
       runId: selectedRun.run_id,
       limit: Math.max(runPieces?.total || 500, 500),
@@ -163,6 +175,11 @@ export default function LedgerView({ isActive }) {
 
    const loadLedger = (background = false) => {
     if (background) setIsRefreshing(true); else setLoading(true);
+    fetchLedger();
+  };
+
+  // The request half of loadLedger, without the synchronous spinner flags.
+  const fetchLedger = () => {
     triggerGetWageLedger({
       orderNumber: orderSearch || undefined,
       styleCode: styleSearch || undefined,
@@ -177,7 +194,8 @@ export default function LedgerView({ isActive }) {
   };
 
   useEffect(() => {
-    loadLedger();
+    // `loading` already starts as true, so the mount load only needs the request.
+    fetchLedger();
     triggerGetWageOrders({}).unwrap()
       .then((data) => setOrderOptions(Array.isArray(data) ? data : (data?.items || data?.orders || data?.data || [])))
       .catch(() => setOrderOptions([]))

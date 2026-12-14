@@ -1,5 +1,5 @@
 'use client';
-import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { useState, useMemo, useRef, useEffect, useCallback, useSyncExternalStore } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
@@ -52,6 +52,8 @@ import DrawerBarcodeLabel from './_components/cards/DrawerBarcodeLabel';
 import BarcodeStickerLabel from './_components/cards/BarcodeStickerLabel';
 import BarcodeCanvas from './_components/BarcodeCanvas';
 
+const subscribeNoop = () => () => {};
+
 /**
  * ============================================================================
  * BarcodeManagementPage Master Dashboard Component
@@ -74,10 +76,8 @@ export default function BarcodeManagementPage() {
   // ==========================================================================
   // SECTION 1: HYDRATION & AUTHENTICATION
   // ==========================================================================
-  const [hasMounted, setHasMounted] = useState(false);
-  useEffect(() => {
-    setHasMounted(true);
-  }, []);
+  // false during SSR + hydration, true on the client afterwards
+  const hasMounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
 
   const { user, token } = useAuth();
   const operatorLabel = user ? user.replace(/_/g, ' ').toUpperCase() : 'UNKNOWN';

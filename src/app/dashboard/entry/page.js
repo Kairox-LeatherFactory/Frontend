@@ -1,6 +1,6 @@
 // production logger main file 
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback, useEffectEvent, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams, useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
@@ -53,6 +53,10 @@ const DOOR_LABELS = {
   inspection: "Quality Inspection",
   jobwork:"Job Work"
 };
+
+// `mounted` flag without a mount effect: false on the server and during
+// hydration, true on the client afterwards.
+const subscribeNoop = () => () => {};
 
 const Loader = () => <div className="flex items-center justify-center h-full py-20"><div className="w-6 h-6 border-2 border-[#c8834a] border-t-transparent rounded-full animate-spin" /></div>;
 
@@ -113,10 +117,20 @@ export default function ProductionLogEntry() {
   const [isTabTransitioning, setIsTabTransitioning] = useState(false);
   const tabTimerRef = useRef(null);
 
+  // Every door switch goes through handleSetActiveDoor; the tab loader is
+  // raised in the same render the new activeDoor arrives in (it used to be set
+  // next to the dispatch — same commit), so the store-door redirect effect
+  // below no longer sets state synchronously. The 850ms timer still starts in
+  // handleSetActiveDoor.
+  const [prevActiveDoor, setPrevActiveDoor] = useState(activeDoor);
+  if (prevActiveDoor !== activeDoor) {
+    setPrevActiveDoor(activeDoor);
+    setIsTabTransitioning(true);
+  }
+
   const handleSetDate = (newDate) => dispatch(setDate(newDate));
   const handleSetActiveDoor = (door) => {
     if (door === activeDoor) return;
-    setIsTabTransitioning(true);
     dispatch(setActiveDoor(door));
     if (tabTimerRef.current) clearTimeout(tabTimerRef.current);
     tabTimerRef.current = setTimeout(() => {
@@ -131,7 +145,6 @@ export default function ProductionLogEntry() {
   }, []);
 
   const [breakdownOrders, setBreakdownOrders] = useState([]);
-  const [breakdownOrdersLoading, setBreakdownOrdersLoading] = useState(false);
   const [breakdownOrderSearch, setBreakdownOrderSearch] = useState("");
 
   const [selectedBreakdownOrder, setSelectedBreakdownOrder] = useState(
@@ -139,6 +152,22 @@ export default function ProductionLogEntry() {
       ? searchParams.get("order") || null
       : null,
   ); // order_number | null — set = show the detail/release screen inline, unset = show the list
+
+  // The list fetch effect further down runs whenever activeDoor /
+  // selectedBreakdownOrder / token change and the list view is showing; the
+  // spinner is raised for that same change here, while rendering, instead of
+  // synchronously inside the effect (initial value covers the first run).
+  const isBreakdownListFetch = activeDoor === "breakdown" && !selectedBreakdownOrder && !!token;
+  const [breakdownOrdersLoading, setBreakdownOrdersLoading] = useState(isBreakdownListFetch);
+  const [breakdownFetchDeps, setBreakdownFetchDeps] = useState({ activeDoor, selectedBreakdownOrder, token });
+  if (
+    breakdownFetchDeps.activeDoor !== activeDoor ||
+    breakdownFetchDeps.selectedBreakdownOrder !== selectedBreakdownOrder ||
+    breakdownFetchDeps.token !== token
+  ) {
+    setBreakdownFetchDeps({ activeDoor, selectedBreakdownOrder, token });
+    if (isBreakdownListFetch) setBreakdownOrdersLoading(true);
+  }
 
   // Header path: Production Logger › <tab> › <opened breakdown PO>
   // Quality Inspection reports its own sub-tab (Raise Inspection, DM / MD Queue, …)
@@ -158,9 +187,12 @@ export default function ProductionLogEntry() {
   const lotThickness = useSelector(state => state.entry.lotThickness);
   const lotResults = useSelector(state => state.entry.lotResults);
 
-  const setSuccessMsg = (msg) => dispatch(setMessages({ success: msg }));
-  const setErrorMsg = (msg) => dispatch(setMessages({ error: msg }));
-  const setBarcodeWorker = (worker) => dispatch(reduxSetBarcodeWorker(worker));
+  // Stable identities (dispatch never changes): the effects below depend on
+  // them, and StoreHubSection's piece loader re-ran whenever setErrorMsg was a
+  // new function, i.e. on every render of this page.
+  const setSuccessMsg = useCallback((msg) => dispatch(setMessages({ success: msg })), [dispatch]);
+  const setErrorMsg = useCallback((msg) => dispatch(setMessages({ error: msg })), [dispatch]);
+  const setBarcodeWorker = useCallback((worker) => dispatch(reduxSetBarcodeWorker(worker)), [dispatch]);
   const setBarcodeStage = (stage) => dispatch(reduxSetBarcodeStage(stage));
 
   const setLotArticle = (val) => dispatch(setLotDetails({ article: val }));
@@ -231,16 +263,17 @@ export default function ProductionLogEntry() {
     handleCommit,
   } = useBreakdownImport({ token });
 
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   // const workerInputRef = useRef(null);
 
   // Reset worker verification state when navigating between doors/tabs so each slide requires a fresh scan
+  // (the setters are all stable, so this still only re-runs on activeDoor changes)
   useEffect(() => {
     setBarcodeWorker(null);
     setBarcodeWorkerInput("");
     setBarcodeNotCheckedInModal(null);
     setErrorMsg("");
-  }, [activeDoor]);
+  }, [activeDoor, setBarcodeWorker, setBarcodeWorkerInput, setBarcodeNotCheckedInModal, setErrorMsg]);
 
   const recordStageCompletion = (stage, pieceOrSkuKey) => {
     if (!stage || !pieceOrSkuKey) return;
@@ -256,22 +289,27 @@ export default function ProductionLogEntry() {
     });
   };
 
+  // handleSetActiveDoor is a new function every render; as an effect event it
+  // is called with the latest closure without becoming a dependency.
+  const redirectToManualDoor = useEffectEvent(() => handleSetActiveDoor('manual'));
   useEffect(() => {
     if (activeDoor === 'store' && !isFullAccess && !isStoreAccess) {
-      handleSetActiveDoor('manual');
+      redirectToManualDoor();
     }
   }, [activeDoor, isFullAccess, isStoreAccess]);
 
-  // Fetch employees only when a tab that needs worker data is opened
+  // Fetch employees only when a tab that needs worker data is opened.
+  // fetchEmployees is NOT referentially stable: getEmployees is defined in both
+  // adminApiSlice and attendanceApiSlice with overrideExisting, so when the
+  // second slice loads the trigger changes identity. Calling it through an
+  // effect event keeps this effect keyed on activeDoor alone (as before), so
+  // that identity change can't fire an extra forced refetch.
+  const loadEmployees = useEffectEvent(() => fetchEmployees());
   useEffect(() => {
     if (activeDoor === 'manual' || activeDoor === 'barcode' || activeDoor === 'inspection') {
-      fetchEmployees();
+      loadEmployees();
     }
   }, [activeDoor]);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   // Keeps the URL in sync with the Breakdown tab/order so a refresh restores
   // the exact same screen instead of dumping the operator back to Manual
@@ -296,7 +334,7 @@ export default function ProductionLogEntry() {
   // until a full page reload).
   useEffect(() => {
     if (activeDoor !== "breakdown" || selectedBreakdownOrder || !token) return;
-    setBreakdownOrdersLoading(true);
+    // breakdownOrdersLoading was already raised during render (see above)
     triggerGetBarcodeOrders().unwrap()
       .then((data) =>
         setBreakdownOrders(Array.isArray(data) ? data : data?.items || []),
@@ -311,14 +349,14 @@ export default function ProductionLogEntry() {
       const timer = setTimeout(() => setSuccessMsg(""), 2000);
       return () => clearTimeout(timer);
     }
-  }, [successMsg]);
+  }, [successMsg, setSuccessMsg]);
 
   useEffect(() => {
     if (commitSuccess) {
       const timer = setTimeout(() => setCommitSuccess(""), 2000);
       return () => clearTimeout(timer);
     }
-  }, [commitSuccess]);
+  }, [commitSuccess, setCommitSuccess]);
 
   useEffect(() => {
     if (errorMsg || uploadError) {
@@ -328,7 +366,7 @@ export default function ProductionLogEntry() {
       }, 6000);
       return () => clearTimeout(timer);
     }
-  }, [errorMsg, uploadError]);
+  }, [errorMsg, uploadError, setErrorMsg, setUploadError]);
 
   // Dynamic Material Lots Fetcher
 

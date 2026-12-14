@@ -19,8 +19,57 @@ import {
 } from 'lucide-react';
 import HierarchyViewer from './HierarchyViewer';
 import  getPieces from './utils';
+
+// Finds the order group (and, with a style_name, the style) a deep link points at.
+function findDeepLinkTarget(exploreData, deepStyleName, deepOrderNumber) {
+  let targetGroup = null;
+  let targetStyle = null;
+
+  for (const client of (exploreData.clients || [])) {
+    for (const order of (client.orders || [])) {
+      // Match by order_number if provided
+      const orderMatches = !deepOrderNumber || String(order.order_number) === String(deepOrderNumber);
+      if (!orderMatches) continue;
+
+      if (deepStyleName) {
+        const matchedStyle = (order.styles || []).find(s =>
+          String(s.style_name || '').toLowerCase() === deepStyleName.toLowerCase()
+        );
+
+        if (matchedStyle) {
+          const orderName = `${String(client.client_name || '').toUpperCase()} (PO: ${String(order.order_number || '').toUpperCase()})`;
+          targetGroup = {
+            id: orderName,
+            rawId: order.order_id,
+            client: client.client_name,
+            po: order.order_number,
+            styles: order.styles || []
+          };
+          targetStyle = matchedStyle;
+          break;
+        }
+      } else {
+        // Order-only link — match just by order number
+        const orderName = `${String(client.client_name || '').toUpperCase()} (PO: ${String(order.order_number || '').toUpperCase()})`;
+        targetGroup = {
+          id: orderName,
+          rawId: order.order_id,
+          client: client.client_name,
+          po: order.order_number,
+          styles: order.styles || []
+        };
+        break;
+      }
+    }
+    if (targetGroup) break;
+  }
+
+  return targetGroup ? { targetGroup, targetStyle } : null;
+}
+
 export default function OrdersExplorer() {
-const orders = [];
+// Stable empty list (memoized so the useMemos below don't recompute every render)
+const orders = useMemo(() => [], []);
 const [exploreData, setExploreData] = useState(null);
 const [loadingExplore, setLoadingExplore] = useState(true);
 
@@ -28,7 +77,6 @@ const [loadingExplore, setLoadingExplore] = useState(true);
   const searchParams = useSearchParams();
   const deepStyleName = searchParams.get('style_name');
   const deepOrderNumber = searchParams.get('order_number');
-  const autoLinkedRef = useRef(false); // run auto-link only once
   const [triggerGetExplore, { isFetching: exploreFetching }] = useLazyGetAnalyticsExploreQuery();
   const [triggerGetOrderTree] = useLazyGetOrderTreeQuery();
   const [triggerGetStyleDetail] = useLazyGetStyleDetailQuery();
@@ -46,7 +94,7 @@ const [loadingExplore, setLoadingExplore] = useState(true);
       }
     }
     loadExploreData();
-  }, []);
+  }, [triggerGetExplore]);
 
 
   const [expandedOrders, setExpandedOrders] = useState({});
@@ -225,61 +273,44 @@ const [loadingExplore, setLoadingExplore] = useState(true);
   };
 
   // ── Auto-link from entry page (runs once after exploreData loads) ────
-  useEffect(() => {
-    if (!exploreData || autoLinkedRef.current) return;
-    if (!deepStyleName && !deepOrderNumber) return;
-    autoLinkedRef.current = true;
+  // The first render that has exploreData and a deep-link param applies the
+  // expand/select state right away (adjusting state during render); the
+  // fetches and the scroll for that target run in the effect below.
+  const [autoLinked, setAutoLinked] = useState(false);
+  const [autoLinkTarget, setAutoLinkTarget] = useState(null);
+  if (exploreData && !autoLinked && (deepStyleName || deepOrderNumber)) {
+    setAutoLinked(true);
 
     // Find the matching group and style from exploreData
-    let targetGroup = null;
-    let targetStyle = null;
+    const target = findDeepLinkTarget(exploreData, deepStyleName, deepOrderNumber);
+    if (target) {
+      const { targetGroup, targetStyle } = target;
+      const styleId = targetStyle ? (targetStyle.style_id || targetStyle.id) : null;
+      const fetchTree = Boolean(targetGroup.rawId && !orderTrees[targetGroup.rawId]);
+      const fetchStyle = Boolean(targetStyle && styleId && !styleDetails[styleId]);
+      setAutoLinkTarget({ targetGroup, targetStyle, styleId, fetchTree, fetchStyle });
 
-    for (const client of (exploreData.clients || [])) {
-      for (const order of (client.orders || [])) {
-        // Match by order_number if provided
-        const orderMatches = !deepOrderNumber || String(order.order_number) === String(deepOrderNumber);
-        if (!orderMatches) continue;
+      // Expand the order group in sidebar
+      setExpandedOrders(prev => ({ ...prev, [targetGroup.id]: true }));
 
-        if (deepStyleName) {
-          const matchedStyle = (order.styles || []).find(s =>
-            String(s.style_name || '').toLowerCase() === deepStyleName.toLowerCase()
-          );
-
-          if (matchedStyle) {
-            const orderName = `${String(client.client_name || '').toUpperCase()} (PO: ${String(order.order_number || '').toUpperCase()})`;
-            targetGroup = {
-              id: orderName,
-              rawId: order.order_id,
-              client: client.client_name,
-              po: order.order_number,
-              styles: order.styles || []
-            };
-            targetStyle = matchedStyle;
-            break;
-          }
-        } else {
-          // Order-only link — match just by order number
-          const orderName = `${String(client.client_name || '').toUpperCase()} (PO: ${String(order.order_number || '').toUpperCase()})`;
-          targetGroup = {
-            id: orderName,
-            rawId: order.order_id,
-            client: client.client_name,
-            po: order.order_number,
-            styles: order.styles || []
-          };
-          break;
-        }
+      if (targetStyle) {
+        // Style + Order: expand and select style
+        setExpandedStyles(prev => ({ ...prev, [styleId]: true }));
+        setActiveItem({ type: 'style', data: targetStyle, parentGroup: targetGroup });
+        if (fetchStyle) setLoadingStyleDetail(prev => ({ ...prev, [styleId]: true }));
+      } else {
+        // Order-only: select the order group and show data in hierarchy viewer
+        setActiveItem({ type: 'order', data: targetGroup, parentGroup: targetGroup });
       }
-      if (targetGroup) break;
     }
+  }
 
-    if (!targetGroup) return;
-
-    // Expand the order group in sidebar
-    setExpandedOrders(prev => ({ ...prev, [targetGroup.id]: true }));
+  useEffect(() => {
+    if (!autoLinkTarget) return;
+    const { targetGroup, targetStyle, styleId, fetchTree, fetchStyle } = autoLinkTarget;
 
     // Fetch the order tree
-    if (targetGroup.rawId && !orderTrees[targetGroup.rawId]) {
+    if (fetchTree) {
       triggerGetOrderTree(targetGroup.rawId).unwrap()
         .then(treeData => {
           if (treeData) setOrderTrees(prev => ({ ...prev, [targetGroup.rawId]: treeData }));
@@ -288,14 +319,8 @@ const [loadingExplore, setLoadingExplore] = useState(true);
     }
 
     if (targetStyle) {
-      // Style + Order: expand and select style
-      const styleId = targetStyle.style_id || targetStyle.id;
-      setExpandedStyles(prev => ({ ...prev, [styleId]: true }));
-      setActiveItem({ type: 'style', data: targetStyle, parentGroup: targetGroup });
-
       // Fetch style detail
-      if (styleId && !styleDetails[styleId]) {
-        setLoadingStyleDetail(prev => ({ ...prev, [styleId]: true }));
+      if (fetchStyle) {
         triggerGetStyleDetail(styleId).unwrap()
           .then(detailData => {
             if (detailData) setStyleDetails(prev => ({ ...prev, [styleId]: detailData }));
@@ -310,9 +335,6 @@ const [loadingExplore, setLoadingExplore] = useState(true);
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 400);
     } else {
-      // Order-only: select the order group and show data in hierarchy viewer
-      setActiveItem({ type: 'order', data: targetGroup, parentGroup: targetGroup });
-
       // Scroll the sidebar to the order card
       setTimeout(() => {
         const el = sidebarRef.current?.querySelector(`[data-order-id="${targetGroup.id}"]`);
@@ -320,7 +342,7 @@ const [loadingExplore, setLoadingExplore] = useState(true);
       }, 400);
     }
 
-  }, [deepStyleName, deepOrderNumber, exploreData]);
+  }, [autoLinkTarget, triggerGetOrderTree, triggerGetStyleDetail]);
   // ─────────────────────────────────────────────────────────────────────
 
   const glassPanelStyle = {

@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { X, Truck, AlertTriangle, Loader2, CheckCircle2 } from 'lucide-react';
 import AnimatedModal from '@/components/AnimatedModal';
 import { apiCreateSupplierOrder, apiPatchSupplierOrder } from '@/lib/api';
@@ -33,7 +33,10 @@ export default function SupplierOrderModal({ open, onClose, initialData, token, 
   const [error, setError] = useState(null);
 
   // Sync initial prefilled data if launched from shortfall calculator
-  useEffect(() => {
+  // (adjusting state during render when the initialData object changes)
+  const [prevInitialData, setPrevInitialData] = useState(initialData);
+  if (initialData !== prevInitialData) {
+    setPrevInitialData(initialData);
     if (initialData) {
       if (initialData.category) setCategory(initialData.category);
       if (initialData.article) setArticle(initialData.article);
@@ -41,7 +44,7 @@ export default function SupplierOrderModal({ open, onClose, initialData, token, 
       if (initialData.qty) setQty(initialData.qty);
       if (initialData.supplier_id) setSupplierId(initialData.supplier_id);
     }
-  }, [initialData]);
+  }
 
   // --------------------------------------------------------------------------
   // 2. CREATE PURCHASE ORDER HANDLER

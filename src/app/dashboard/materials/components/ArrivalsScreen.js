@@ -51,6 +51,16 @@ function isArrivalCompleted(a) {
   return COMPLETED_STATUSES.includes(String(a.status || '').toLowerCase());
 }
 
+// Data a paged arrivals query shows. RTK Query returns the current page once it has loaded, and
+// otherwise (page skipped or still loading) falls back to the last result it committed. The page
+// accumulation below can switch `skip` on in the same render a page arrives, before RTK has committed
+// that page, so its fallback could lag one page behind: use the result last processed here instead.
+function pageDataShown(q, skipped, lastProcessed) {
+  if (skipped) return lastProcessed;
+  if (q.status === 'fulfilled' || q.data === undefined) return q.data;
+  return lastProcessed ?? q.data;
+}
+
 export function ArrivalsScreen({ showToast }) {
   const [selectedArrival, setSelectedArrival] = useState(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -71,10 +81,14 @@ export function ArrivalsScreen({ showToast }) {
   );
 
   // GET /materials/arrivals defaults to status=PENDING, so completed ones must be asked for separately
-  const pendingTotalRef = useRef(null);
-  const completedTotalRef = useRef(null);
-  const skipPendingPage = page > 1 && pendingTotalRef.current !== null && loadedPending.length >= pendingTotalRef.current;
-  const skipCompletedPage = page > 1 && completedTotalRef.current !== null && loadedCompleted.length >= completedTotalRef.current;
+  // Server totals (null until known), set below when a page's data is processed
+  const [pendingTotal, setPendingTotal] = useState(null);
+  const [completedTotal, setCompletedTotal] = useState(null);
+  // The data + page last merged into loadedPending / loadedCompleted
+  const [pendingProcessed, setPendingProcessed] = useState({ data: undefined, page: 1 });
+  const [completedProcessed, setCompletedProcessed] = useState({ data: undefined, page: 1 });
+  const skipPendingPage = page > 1 && pendingTotal !== null && loadedPending.length >= pendingTotal;
+  const skipCompletedPage = page > 1 && completedTotal !== null && loadedCompleted.length >= completedTotal;
 
   const pendingQ = useGetMaterialArrivalsQuery(
     { status: 'PENDING', limit: PER_PAGE, offset: (page - 1) * PER_PAGE },
@@ -89,55 +103,58 @@ export function ArrivalsScreen({ showToast }) {
 
   const toList = (res) => (Array.isArray(res) ? res : res?.items || res?.arrivals || []);
 
-  useEffect(() => {
-    if (typeof pendingQ.data?.total === 'number') pendingTotalRef.current = pendingQ.data.total;
-    const items = toList(pendingQ.data);
-    if (!items.length && page === 1 && pendingQ.data) {
+  // Merge each newly shown page (or page change) into the loaded lists during render
+  const pendingData = pageDataShown(pendingQ, skipPendingPage, pendingProcessed.data);
+  if (pendingData !== pendingProcessed.data || page !== pendingProcessed.page) {
+    setPendingProcessed({ data: pendingData, page });
+    if (typeof pendingData?.total === 'number') setPendingTotal(pendingData.total);
+    const items = toList(pendingData);
+    if (!items.length && page === 1 && pendingData) {
       setLoadedPending([]);
-      return;
-    }
-    if (!items.length) return;
-    setLoadedPending((prev) => {
-      if (page === 1) return items;
-      const seen = new Set(prev.map((a) => a.receipt_id || a.id));
-      const next = [...prev];
-      for (const a of items) {
-        const id = a.receipt_id || a.id;
-        if (!seen.has(id)) {
-          seen.add(id);
-          next.push(a);
+    } else if (items.length) {
+      setLoadedPending((prev) => {
+        if (page === 1) return items;
+        const seen = new Set(prev.map((a) => a.receipt_id || a.id));
+        const next = [...prev];
+        for (const a of items) {
+          const id = a.receipt_id || a.id;
+          if (!seen.has(id)) {
+            seen.add(id);
+            next.push(a);
+          }
         }
-      }
-      return next;
-    });
-  }, [pendingQ.data, page]);
+        return next;
+      });
+    }
+  }
 
-  useEffect(() => {
-    if (typeof completedQ.data?.total === 'number') completedTotalRef.current = completedQ.data.total;
-    const items = toList(completedQ.data);
-    if (!items.length && page === 1 && completedQ.data) {
+  const completedData = pageDataShown(completedQ, skipCompletedPage, completedProcessed.data);
+  if (completedData !== completedProcessed.data || page !== completedProcessed.page) {
+    setCompletedProcessed({ data: completedData, page });
+    if (typeof completedData?.total === 'number') setCompletedTotal(completedData.total);
+    const items = toList(completedData);
+    if (!items.length && page === 1 && completedData) {
       setLoadedCompleted([]);
-      return;
-    }
-    if (!items.length) return;
-    setLoadedCompleted((prev) => {
-      if (page === 1) return items;
-      const seen = new Set(prev.map((a) => a.receipt_id || a.id));
-      const next = [...prev];
-      for (const a of items) {
-        const id = a.receipt_id || a.id;
-        if (!seen.has(id)) {
-          seen.add(id);
-          next.push(a);
+    } else if (items.length) {
+      setLoadedCompleted((prev) => {
+        if (page === 1) return items;
+        const seen = new Set(prev.map((a) => a.receipt_id || a.id));
+        const next = [...prev];
+        for (const a of items) {
+          const id = a.receipt_id || a.id;
+          if (!seen.has(id)) {
+            seen.add(id);
+            next.push(a);
+          }
         }
-      }
-      return next;
-    });
-  }, [completedQ.data, page]);
+        return next;
+      });
+    }
+  }
 
   const refetch = () => {
-    pendingTotalRef.current = null;
-    completedTotalRef.current = null;
+    setPendingTotal(null);
+    setCompletedTotal(null);
     setPage(1);
     setVisibleCount(PER_PAGE);
     pendingQ.refetch();
@@ -229,16 +246,24 @@ export function ArrivalsScreen({ showToast }) {
     );
   }, [scopedArrivals, filters]);
 
-  useEffect(() => {
+  // Back to the first rows whenever the tab or a filter changes (adjusted during render)
+  const [visibleResetDeps, setVisibleResetDeps] = useState({ statusFilter, categoryFilter, subtypeFilter, filters });
+  if (
+    visibleResetDeps.statusFilter !== statusFilter ||
+    visibleResetDeps.categoryFilter !== categoryFilter ||
+    visibleResetDeps.subtypeFilter !== subtypeFilter ||
+    visibleResetDeps.filters !== filters
+  ) {
+    setVisibleResetDeps({ statusFilter, categoryFilter, subtypeFilter, filters });
     setVisibleCount(PER_PAGE);
-  }, [statusFilter, categoryFilter, subtypeFilter, filters]);
+  }
 
-  const hasMoreServerPending = typeof pendingQ.data?.total === 'number'
-    ? loadedPending.length < pendingQ.data.total
-    : Boolean(pendingQ.data?.has_more);
-  const hasMoreServerCompleted = typeof completedQ.data?.total === 'number'
-    ? loadedCompleted.length < completedQ.data.total
-    : Boolean(completedQ.data?.has_more);
+  const hasMoreServerPending = typeof pendingData?.total === 'number'
+    ? loadedPending.length < pendingData.total
+    : Boolean(pendingData?.has_more);
+  const hasMoreServerCompleted = typeof completedData?.total === 'number'
+    ? loadedCompleted.length < completedData.total
+    : Boolean(completedData?.has_more);
   const hasMoreServer = hasMoreServerPending || hasMoreServerCompleted;
   const hasMoreLocal = visibleCount < displayedArrivals.length;
   const hasMore = hasMoreServer || hasMoreLocal;

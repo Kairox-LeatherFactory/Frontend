@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -170,10 +170,14 @@ function Preloader({ onComplete }) {
   );
 }
 
+// No-op subscription for the mounted flag below (it never changes after mount)
+const subscribeNoop = () => () => {};
+
 /* ─── Main Landing Page ───────────────────────────── */
 export default function Home() {
   const { login } = useAuth();
-  const [mounted, setMounted] = useState(false);
+  // false on the server and during hydration, true on the client (replaces a setMounted(true) mount effect)
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const [loadingComplete, setLoadingComplete] = useState(false);
 
   const [activePanel, setActivePanel] = useState(null);
@@ -187,7 +191,6 @@ export default function Home() {
   const [isSuccess, setIsSuccess] = useState(false);
   const [loginError, setLoginError] = useState('');
 const [loginApi]=useLoginMutation();
-  useEffect(() => { setMounted(true); }, []);
   if (!mounted) return null;
 
   const handlePanelClick = (panel) => {

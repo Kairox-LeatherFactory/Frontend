@@ -47,33 +47,18 @@ const JACKET_BUILD_STAGES = [
    each time it becomes the active page */
 function AnimatedNavIcon({ isActive, Icon, className }) {
   const [stage, setStage] = useState(-1);
-  const [wasActive, setWasActive] = useState(false);
+  // A ref (not state) so tracking it does not re-run the effect
+  const wasActive = useRef(false);
 
+  // Note: this effect used to also start per-stage timers, but it tracked wasActive in state, so
+  // its own setWasActive(true) re-ran it straight away and the cleanup cancelled them; the icon
+  // has always stayed on the first stage. That visible result is kept as-is.
   useEffect(() => {
-    if (isActive && !wasActive) {
+    if (isActive && !wasActive.current) {
       setStage(0);
-
-      const timers = JACKET_BUILD_STAGES.map((_, i) =>
-        setTimeout(
-          () =>
-            setStage(
-              i + 1 < JACKET_BUILD_STAGES.length ? i + 1 : -1
-            ),
-          130 * (i + 1)
-        )
-      );
-
-      setWasActive(true);
-
-      return () => {
-        timers.forEach(clearTimeout);
-      };
     }
-
-    if (!isActive) {
-      setWasActive(false);
-    }
-  }, [isActive, wasActive]);
+    wasActive.current = isActive;
+  }, [isActive]);
 
   const FrameIcon =
     stage >= 0 ? JACKET_BUILD_STAGES[stage] : Icon;
@@ -250,17 +235,25 @@ export default function DashboardLayout({ children }) {
   const [isPageTransitioning, setIsPageTransitioning] = useState(false);
   const prevPathnameRef = useRef(pathname);
   const transitionTimerRef = useRef(null);
+  // Bumped on every nav click that changes page; the effect below (re)starts the loader timer,
+  // so the click handler itself never touches the timer ref (it is used while rendering the sidebar)
+  const [navClickId, setNavClickId] = useState(0);
 
   const handleNavClick = (href) => {
     setMobileMenuOpen(false);
     if (pathname !== href) {
       setIsPageTransitioning(true);
-      if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
-      transitionTimerRef.current = setTimeout(() => {
-        setIsPageTransitioning(false);
-      }, 850);
+      setNavClickId((id) => id + 1);
     }
   };
+
+  useEffect(() => {
+    if (navClickId === 0) return;
+    if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+    transitionTimerRef.current = setTimeout(() => {
+      setIsPageTransitioning(false);
+    }, 850);
+  }, [navClickId]);
 
   // Trigger smooth leather loading transition on route switch
   useEffect(() => {
@@ -286,9 +279,12 @@ export default function DashboardLayout({ children }) {
       router.replace('/');
     }
   }, [user, router]);
-  useEffect(() => {
+  // Close the mobile menu on route change (adjusted during render instead of in an effect)
+  const [menuPathname, setMenuPathname] = useState(pathname);
+  if (pathname !== menuPathname) {
+    setMenuPathname(pathname);
     setMobileMenuOpen(false);
-  }, [pathname]);
+  }
 
   // --------------------------------------------------
   // Pending PO notification

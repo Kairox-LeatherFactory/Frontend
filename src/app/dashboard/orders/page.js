@@ -74,7 +74,10 @@ export default function OrdersTreeBrowser() {
   const { user } = useAuth();
   
   // Transform data to match original format
-  const clientsList = Array.isArray(clientsData) ? clientsData : (clientsData?.items || clientsData?.clients || []);
+  const clientsList = useMemo(
+    () => (Array.isArray(clientsData) ? clientsData : (clientsData?.items || clientsData?.clients || [])),
+    [clientsData]
+  );
   const clients = useMemo(() => 
     clientsList.map(c => ({ id: c.id, key: c.name, name: c.name, country: c.country || '—', code: c.code, order_id: c.order_id, is_active: c.is_active !== false })), 
   [clientsList]);
@@ -242,23 +245,31 @@ export default function OrdersTreeBrowser() {
     skip: !isSearchingClients,
   });
 
-  useEffect(() => {
+  // Merge each fetched page into loadedClients whenever the page data or page
+  // number changes — adjusted during render instead of in an effect. Starting
+  // from `data: undefined` means already-cached page data is merged on the
+  // first render too (like the effect's mount run). clientsPageData is RTK
+  // Query data: a stable ref until refetch.
+  const [mergedPageFor, setMergedPageFor] = useState({ data: undefined, page });
+  if (mergedPageFor.data !== clientsPageData || mergedPageFor.page !== page) {
+    setMergedPageFor({ data: clientsPageData, page });
     const items = clientsPageData?.items;
-    if (!Array.isArray(items)) return;
-    const mapped = items.map(c => ({ id: c.id, key: c.name, name: c.name, country: c.country || '—', code: c.code, order_id: c.order_id, is_active: c.is_active !== false }));
-    setLoadedClients((prev) => {
-      if (page === 1) return mapped;
-      const seen = new Set(prev.map((c) => c.id));
-      const next = [...prev];
-      for (const c of mapped) {
-        if (!seen.has(c.id)) {
-          seen.add(c.id);
-          next.push(c);
+    if (Array.isArray(items)) {
+      const mapped = items.map(c => ({ id: c.id, key: c.name, name: c.name, country: c.country || '—', code: c.code, order_id: c.order_id, is_active: c.is_active !== false }));
+      setLoadedClients((prev) => {
+        if (page === 1) return mapped;
+        const seen = new Set(prev.map((c) => c.id));
+        const next = [...prev];
+        for (const c of mapped) {
+          if (!seen.has(c.id)) {
+            seen.add(c.id);
+            next.push(c);
+          }
         }
-      }
-      return next;
-    });
-  }, [clientsPageData, page]);
+        return next;
+      });
+    }
+  }
 
   const activeClientsSource = useMemo(() => {
     if (isSearchingClients) {
@@ -280,9 +291,12 @@ export default function OrdersTreeBrowser() {
     );
   }, [activeClientsSource, searchQuery]);
 
-  useEffect(() => {
+  // Back to the first page of results whenever the search text changes.
+  const [prevSearchQuery, setPrevSearchQuery] = useState(searchQuery);
+  if (searchQuery !== prevSearchQuery) {
+    setPrevSearchQuery(searchQuery);
     setVisibleCount(PER_PAGE);
-  }, [searchQuery]);
+  }
 
   const totalClientsCount = isSearchingClients ? filteredClients.length : (clientsPageData?.total ?? activeClientsSource.length);
   const hasMoreServer = !isSearchingClients && totalClientsCount > 0 && loadedClients.length < totalClientsCount && (clientsPageData?.has_more !== false);

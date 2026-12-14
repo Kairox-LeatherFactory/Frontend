@@ -77,7 +77,8 @@ export default function StyleRegistryPanel({ activeTab, token, showToast, setPri
   } = useGetOrderMetaQuery(selectedOrderId, {
     skip: !token || !selectedOrderId,
   });
-  const skuOptions = orderMeta?.skuOptions ?? [];
+  // Memoized so the fallback [] keeps one identity between renders (orderMeta is stable query data)
+  const skuOptions = useMemo(() => orderMeta?.skuOptions ?? [], [orderMeta]);
   const analytics = orderMeta?.analytics ?? null;
   const orderMetaError = orderMetaErrorObj?.data?.detail || orderMetaErrorObj?.error || null;
 

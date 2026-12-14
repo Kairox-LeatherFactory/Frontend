@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
 import { useDispatch } from 'react-redux';
 import { setAuthCredentials, logout as reduxLogout } from '@/store/slices/authSlice';
 
@@ -38,11 +38,36 @@ export const ROLE_OPERATIONS = {
   viewer: [],
 };
 
+// Auth state lives in a tiny in-memory store that React reads with useSyncExternalStore
+// (instead of useState), so the mount effect below can restore it without calling setState.
+// It starts "not loaded" on both server and client, so the hydration render still matches
+// the server (null) and the restore happens at the same moment as before. Only this file
+// writes it (restore / login / logout); it is never written on the server.
+const NOT_LOADED = { isLoaded: false, user: null, token: null, userName: '' }; // user null = logged out
+let authState = NOT_LOADED;
+const authListeners = new Set();
+
+function updateAuthState(patch) {
+  authState = { ...authState, ...patch };
+  authListeners.forEach((listener) => listener());
+}
+
+// Mirrors the old useState reset on unmount, so a remount restores from localStorage again
+function resetAuthState() {
+  authState = NOT_LOADED;
+}
+
+function subscribeAuth(listener) {
+  authListeners.add(listener);
+  return () => authListeners.delete(listener);
+}
+
+const getAuthState = () => authState;
+const getServerAuthState = () => NOT_LOADED;
+
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null); // null = logged out
-  const [token, setToken] = useState(null); // JWT access token from backend
-  const [userName, setUserName] = useState(''); // display name from the login response
-  const [isLoaded, setIsLoaded] = useState(false);
+  // user = role, token = JWT access token from backend, userName = display name from the login response
+  const { user, token, userName, isLoaded } = useSyncExternalStore(subscribeAuth, getAuthState, getServerAuthState);
 const dispatch=useDispatch();
   // Load persisted auth state on client-side mount
   useEffect(() => {
@@ -50,42 +75,42 @@ const dispatch=useDispatch();
     const storedToken = localStorage.getItem('kairox_token');
 
     if (storedUser && storedToken) {
-      setUser(storedUser);
-      setToken(storedToken);
-      setUserName(localStorage.getItem('kairox_user_name') || '');
+      const storedName = localStorage.getItem('kairox_user_name') || '';
         dispatch(setAuthCredentials({
           user: storedUser,
           token: storedToken
       }));
+      updateAuthState({ user: storedUser, token: storedToken, userName: storedName, isLoaded: true });
+    } else {
+      updateAuthState({ isLoaded: true });
     }
-    setIsLoaded(true);
+    return resetAuthState;
   }, [dispatch]);
 
   const login = (role, accessToken = null, name = '') => {
-    setUser(role);
     localStorage.setItem('kairox_user', role);
-    setUserName(name || '');
     if (name) localStorage.setItem('kairox_user_name', name);
     else localStorage.removeItem('kairox_user_name');
 
     if (accessToken) {
-      setToken(accessToken);
       localStorage.setItem('kairox_token', accessToken);
       dispatch(setAuthCredentials({
           user: role,
           token: accessToken
         }));
     }
+    // Token is only replaced when a new one is given (as before)
+    updateAuthState(accessToken
+      ? { user: role, userName: name || '', token: accessToken }
+      : { user: role, userName: name || '' });
   };
 
   const logout = () => {
-    setUser(null);
-    setToken(null);
-    setUserName('');
     localStorage.removeItem('kairox_user');
     localStorage.removeItem('kairox_token');
     localStorage.removeItem('kairox_user_name');
     dispatch(reduxLogout());
+    updateAuthState({ user: null, token: null, userName: '' });
   };
 
   // Prevent rendering until we've checked localStorage to avoid hydration mismatch

@@ -1,5 +1,5 @@
 'use client';
-import { useState, useMemo, useEffect, useCallback, useDeferredValue, Suspense } from 'react';
+import { useState, useMemo, useEffect, useCallback, useSyncExternalStore, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import {
@@ -33,6 +33,28 @@ function AttendanceLoading() {
  );
 }
 
+// Per-instance "has mounted" flag: false until markMounted() runs (from an
+// effect), then true. Read through useSyncExternalStore (server snapshot false),
+// so it behaves like the old effect-set useState flag without a setState in an
+// effect.
+function createMountedStore() {
+  let mounted = false;
+  const listeners = new Set();
+  return {
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getSnapshot: () => mounted,
+    markMounted: () => {
+      if (mounted) return;
+      mounted = true;
+      listeners.forEach((listener) => listener());
+    },
+  };
+}
+const getServerMounted = () => false;
+
 // useSearchParams (the ?tab= link) needs a Suspense boundary.
 export default function AttendancePage() {
  return (
@@ -44,10 +66,14 @@ export default function AttendancePage() {
 
 function AttendanceInner() {
  // false for the first render (server, hydration and client navigation), then
- // true in a follow-up render that runs after this render's effects. So, as
- // with the old effect-set flag, no tab view mounts until the tab effects
- // below (?tab= link, stale tab) have dispatched the resolved tab.
- const hasMounted = useDeferredValue(true, false);
+ // true after this render's effects have run. So, as with the old effect-set
+ // flag, no tab view mounts until the tab effects below (?tab= link, stale tab)
+ // have dispatched the resolved tab.
+ const [mountedStore] = useState(createMountedStore);
+ const hasMounted = useSyncExternalStore(mountedStore.subscribe, mountedStore.getSnapshot, getServerMounted);
+ useEffect(() => {
+ mountedStore.markMounted();
+ }, [mountedStore]);
  const searchParams = useSearchParams();
  const tabParam = searchParams.get('tab');
 

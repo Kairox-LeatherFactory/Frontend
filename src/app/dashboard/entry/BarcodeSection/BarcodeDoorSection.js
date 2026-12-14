@@ -1,6 +1,6 @@
 // barcode main file
 "use client";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useEffectEvent } from "react";
 import { useGetEmployeesQuery } from '@/store/slices/adminApiSlice';
 import { useAuth } from "@/context/AuthContext";
 import BarcodeDoorForm from "./BarcodeDoorForm";
@@ -219,6 +219,17 @@ export default function BarcodeDoorSection({
   // (barcodeStage/barcodeSelectedSku/barcodePieceInput here) isn't reachable
   // from page.js anymore post-split. Both copies write into the same shared
   // lot state via the setters passed down from page.js.
+  //
+  // setLotResults / setLotArticle / setLotColor / setLotThickness arrive from
+  // page.js as new inline functions on every render, so they are called through
+  // effect events instead of being deps (as deps they would refetch the lots on
+  // every page render). The other setters / the lazy trigger are stable.
+  const applyLotResults = useEffectEvent((lots) => setLotResults(lots));
+  const applySuggestedLot = useEffectEvent((suggestedLot) => {
+    setLotArticle(suggestedLot.article || "");
+    setLotColor(suggestedLot.colour || "");
+    setLotThickness(suggestedLot.thickness || "");
+  });
   useEffect(() => {
     const isCutting = barcodeStage === "Cutting";
     const isLining = barcodeStage === "Lining";
@@ -240,7 +251,7 @@ export default function BarcodeDoorSection({
         return acc + 1;
       }, 0)
       : 0;
-    const requiredQty = parsedDcm * parsedPieces; // eslint-disable-line no-unused-vars -- matches original file's own dead calculation, kept for fidelity
+    const requiredQty = parsedDcm * parsedPieces; // matches original file's own dead calculation, kept for fidelity
 
     const params = {
       category,
@@ -257,16 +268,14 @@ export default function BarcodeDoorSection({
         setLotOptions(
           data.options || { article: [], colour: [], thickness: [], size: [] },
         );
-        setLotResults(data.lots || []);
+        applyLotResults(data.lots || []);
 
         if (data.suggested_lot_id && data.lots) {
           const suggestedLot = data.lots.find(
             (l) => l.lot_id === data.suggested_lot_id,
           );
           if (suggestedLot && !lotArticle && !lotColor && !lotThickness) {
-            setLotArticle(suggestedLot.article || "");
-            setLotColor(suggestedLot.colour || "");
-            setLotThickness(suggestedLot.thickness || "");
+            applySuggestedLot(suggestedLot);
           }
         }
       })
@@ -289,6 +298,10 @@ export default function BarcodeDoorSection({
     barcodeDcm,
     barcodePieceInput,
     token,
+    setLotCategory,
+    setLotLoading,
+    setLotOptions,
+    triggerGetMaterialLots,
   ]);
 
   const handleVerifySkuBarcode = async (valToVerify) => {

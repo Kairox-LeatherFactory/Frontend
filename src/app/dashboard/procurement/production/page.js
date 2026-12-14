@@ -14,13 +14,17 @@ export default function ProductionBoard() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);
 
-  // Fetches the trackers; state is only set once the request resolves.
+  // Fetches the trackers. State is only set in the promise callback, once the
+  // request resolves, so the effect below never sets state synchronously.
   // Memoised on token so the effect below still re-runs only when the token changes.
-  const fetchRows = useCallback(async () => {
-    const res = await apiGetProductionTracking(token);
-    setRows(res.trackers);
-    setLoading(false);
-  }, [token]);
+  const fetchRows = useCallback(
+    () =>
+      apiGetProductionTracking(token).then((res) => {
+        setRows(res.trackers);
+        setLoading(false);
+      }),
+    [token]
+  );
 
   const load = async () => {
     setLoading(true);

@@ -198,7 +198,6 @@ export function PortalPillSelect({ value, options, onChange, placeholder }) {
       window.removeEventListener('scroll', updateRect, true);
       window.removeEventListener('resize', updateRect);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   useEffect(() => {

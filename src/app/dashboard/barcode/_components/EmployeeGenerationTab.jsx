@@ -1,5 +1,5 @@
 'use client';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { Search, Zap, Send } from 'lucide-react';
 import { BRAND, inputCls, selectCls, fieldStyle } from '../_lib/constants';
@@ -56,9 +56,14 @@ export default function EmployeeGenerationTab({
     return list;
   }, [employees, designationFilter, search]);
 
-  useEffect(() => {
+  // Back to page 1 when the filter or search changes (adjusting state during render)
+  const [prevDesignationFilter, setPrevDesignationFilter] = useState(designationFilter);
+  const [prevSearch, setPrevSearch] = useState(search);
+  if (designationFilter !== prevDesignationFilter || search !== prevSearch) {
+    setPrevDesignationFilter(designationFilter);
+    setPrevSearch(search);
     setPage(1);
-  }, [designationFilter, search]);
+  }
 
   const totalPages = Math.max(1, Math.ceil(filteredEmployees.length / PER_PAGE));
   const safePage = Math.min(page, totalPages);

@@ -121,21 +121,23 @@ export default function InventoryPage() {
   const [commitLoading, setCommitLoading] = useState(false);
   const fileInputRef = useRef(null);
 
-  // Fetches the check + stock items; state is only set once the requests settle.
-  const fetchData = async () => {
-    try {
-      const [checkRes, itemsRes] = await Promise.all([
-        apiRunInventoryCheck(token, IDS.bom_clermont),
-        apiGetInventoryItems(token)
-      ]);
-      setInventoryCheck(checkRes);
-      setInventoryItems(itemsRes.items || []);
-    } catch (err) {
-      setToast({ type: 'error', msg: 'Failed to load inventory data.' });
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Fetches the check + stock items. State is only set in the promise callbacks,
+  // once the requests settle, so the mount effect never sets state synchronously.
+  const fetchData = () =>
+    Promise.all([
+      apiRunInventoryCheck(token, IDS.bom_clermont),
+      apiGetInventoryItems(token)
+    ])
+      .then(([checkRes, itemsRes]) => {
+        setInventoryCheck(checkRes);
+        setInventoryItems(itemsRes.items || []);
+      })
+      .catch(() => {
+        setToast({ type: 'error', msg: 'Failed to load inventory data.' });
+      })
+      .finally(() => {
+        setLoading(false);
+      });
 
   const loadData = async () => {
     setLoading(true);
