@@ -153,12 +153,17 @@ export function ArrivalsScreen({ showToast }) {
     return [...byId.values()];
   }, [loadedCompleted, loadedPending]);
 
-  // Sort by recent / descending
+  // Sort by recent / descending (using created_at or arrived_at)
   const sortedArrivals = useMemo(() => {
+    const getTime = (item) => {
+      const raw = item?.created_at || item?.arrived_at;
+      if (!raw) return 0;
+      const ms = new Date(raw).getTime();
+      return Number.isFinite(ms) ? ms : 0;
+    };
     return [...rawArrivals].sort((a, b) => {
-      if (a.created_at && b.created_at) {
-        return new Date(b.created_at) - new Date(a.created_at);
-      }
+      const diff = getTime(b) - getTime(a);
+      if (diff !== 0) return diff;
       const idA = String(a.receipt_id || a.id || '');
       const idB = String(b.receipt_id || b.id || '');
       return idB.localeCompare(idA);

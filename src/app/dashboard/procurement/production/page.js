@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Play, Loader2, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import SpotlightCard from '@/components/SpotlightCard';
@@ -14,15 +14,30 @@ export default function ProductionBoard() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);
 
+  // Fetches the trackers; state is only set once the request resolves.
+  // Memoised on token so the effect below still re-runs only when the token changes.
+  const fetchRows = useCallback(async () => {
+    const res = await apiGetProductionTracking(token);
+    setRows(res.trackers);
+    setLoading(false);
+  }, [token]);
+
   const load = async () => {
     setLoading(true);
-    setRows((await apiGetProductionTracking(token)).trackers);
-    setLoading(false);
+    await fetchRows();
   };
 
+  // A new token shows the spinner again before the effect below refetches
+  // (adjusting state during render instead of inside the effect).
+  const [prevToken, setPrevToken] = useState(token);
+  if (token !== prevToken) {
+    setPrevToken(token);
+    setLoading(true);
+  }
+
   useEffect(() => {
-    load();
-  }, [token]);
+    fetchRows();
+  }, [fetchRows]);
 
   const release = async (t) => {
     setBusy(t.id);

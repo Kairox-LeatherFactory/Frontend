@@ -153,7 +153,7 @@ export default function StoreSubstitutionsView({ canApproveSubstitutions = true,
                       ) : (
                         <div className="flex flex-col gap-1 items-end text-xs text-slate-500">
                           <div>Decided by: <strong className="text-slate-800">{req.decided_by || "Manager"}</strong></div>
-                          {req.decision_note && <div className="italic text-[11px]">"{req.decision_note}"</div>}
+                          {req.decision_note && <div className="italic text-[11px]">&quot;{req.decision_note}&quot;</div>}
                         </div>
                       )}
                     </td>

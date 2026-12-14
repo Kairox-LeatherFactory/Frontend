@@ -1,10 +1,13 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Lock, Pencil, Loader2, PackagePlus, Trash2 } from 'lucide-react';
 import { usePatchMaterialLotMutation, useRetireMaterialLotMutation, useGetMaterialLotHistoryQuery, useGetSuppliersQuery }
  from '@/store/slices/materialApiSlice';
 import { errMsg, Tile } from './shared';
+
+// Edit-form values for a lot's editable fields.
+const formFromLot = (lot) => Object.fromEntries((lot.editable_fields || []).map((f) => [f, lot[f] ?? '']));
 export function LotDetail({lot, initialEditing = false, onClose, onChanged, showToast, canEdit, canAdjust, onReceive }) {
    const [patchMaterialLot] = usePatchMaterialLotMutation();
   const [retireMaterialLot] = useRetireMaterialLotMutation();
@@ -25,15 +28,22 @@ export function LotDetail({lot, initialEditing = false, onClose, onChanged, show
   const supplierName = lot.supplier_name
     || suppliers.find((s) => supplierIdOf(s) === lot.supplier_id)?.name
     || null;
-  const [form, setForm] = useState({});
+  const [form, setForm] = useState(() => formFromLot(lot));
   const [saving, setSaving] = useState(false);
   const [confirmRetire, setConfirmRetire] = useState(false);
   const [retiring, setRetiring] = useState(false);
 
-  useEffect(() => {
-    setForm(Object.fromEntries((lot.editable_fields || []).map((f) => [f, lot[f] ?? ''])));
+  // Reset form / edit mode when another lot is shown or initialEditing changes.
+  // Adjusted during render (the initial state above covers the first lot);
+  // a refreshed copy of the same lot keeps the form as it is.
+  const [prevLotId, setPrevLotId] = useState(lot.lot_id);
+  const [prevInitialEditing, setPrevInitialEditing] = useState(initialEditing);
+  if (lot.lot_id !== prevLotId || initialEditing !== prevInitialEditing) {
+    setPrevLotId(lot.lot_id);
+    setPrevInitialEditing(initialEditing);
+    setForm(formFromLot(lot));
     setEditing(Boolean(initialEditing)); setConfirmRetire(false);
-  }, [lot.lot_id, initialEditing]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
   const handleSave = async () => {
     setSaving(true);

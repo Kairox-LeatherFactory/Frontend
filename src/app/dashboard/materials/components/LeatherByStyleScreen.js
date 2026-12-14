@@ -597,7 +597,7 @@ export function LeatherByStyleScreen({ showToast, onOpenOrder }) {
                                         </div>
                                     ) : (
                                         <div className="p-12 text-center text-xs font-semibold text-slate-400">
-                                            No material lines entered for this style recipe yet. Click "Add Material Line" to add Leather, Lining, or Accessories.
+                                            No material lines entered for this style recipe yet. Click &quot;Add Material Line&quot; to add Leather, Lining, or Accessories.
                                         </div>
                                     )}
                                 </div>

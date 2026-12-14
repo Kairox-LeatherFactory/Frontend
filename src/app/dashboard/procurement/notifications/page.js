@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Bell, Check, Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import SpotlightCard from '@/components/SpotlightCard';
@@ -10,11 +10,15 @@ export default function Notifications() {
   const { token } = useAuth();
   const [rows, setRows] = useState(null);
 
-  const load = async () => setRows((await apiGetNotifications(token)).notifications);
+  // Memoised on token so the effect below still re-runs only when the token changes.
+  const load = useCallback(async () => {
+    const res = await apiGetNotifications(token);
+    setRows(res.notifications);
+  }, [token]);
 
   useEffect(() => {
     load();
-  }, [token]);
+  }, [load]);
 
   const open = async (id) => {
     await apiOpenNotification(token, id);

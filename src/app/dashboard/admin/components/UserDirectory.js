@@ -23,22 +23,27 @@ export function UsersDirectory({ users, employees, loading, refreshUsers, showTo
      skip: !isSearching,
    });
 
-   useEffect(() => {
+   // Merge each fetched page into loadedUsers whenever the page data or the
+   // page number changes (adjust-state-during-render instead of an effect).
+   const [syncedPage, setSyncedPage] = useState({ data: undefined, page });
+   if (usersPageData !== syncedPage.data || page !== syncedPage.page) {
+     setSyncedPage({ data: usersPageData, page });
      const items = usersPageData?.items;
-     if (!Array.isArray(items)) return;
-     setLoadedUsers((prev) => {
-       if (page === 1) return items;
-       const seen = new Set(prev.map((u) => u.id));
-       const next = [...prev];
-       for (const u of items) {
-         if (!seen.has(u.id)) {
-           seen.add(u.id);
-           next.push(u);
+     if (Array.isArray(items)) {
+       setLoadedUsers((prev) => {
+         if (page === 1) return items;
+         const seen = new Set(prev.map((u) => u.id));
+         const next = [...prev];
+         for (const u of items) {
+           if (!seen.has(u.id)) {
+             seen.add(u.id);
+             next.push(u);
+           }
          }
-       }
-       return next;
-     });
-   }, [usersPageData, page]);
+         return next;
+       });
+     }
+   }
   const [selectedEmployeeModal, setSelectedEmployeeModal] = useState(null);
   const [barcodeActionLoading, setBarcodeActionLoading] = useState({});
 // ADD:
@@ -121,10 +126,6 @@ const [patchEmployeeBarcode] = usePatchEmployeeBarcodeMutation();
     u.phone?.includes(search)
   ), [activeSource, search]);
 
-  useEffect(() => {
-    setVisibleCount(PER_PAGE);
-  }, [search]);
-
   const totalUsers = isSearching ? filteredUsers.length : (usersPageData?.total ?? activeSource.length);
   const hasMoreServer = !isSearching && (
     (totalUsers > 0 && loadedUsers.length < totalUsers && usersPageData?.has_more !== false) ||
@@ -174,7 +175,7 @@ const [patchEmployeeBarcode] = usePatchEmployeeBarcodeMutation();
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: '#9a7a5a' }} />
             <input
               type="text" placeholder="Search users…"
-              value={search} onChange={e => setSearch(e.target.value)}
+              value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(PER_PAGE); }}
               className="h-9 w-52 rounded-lg pl-9 pr-3 text-xs font-semibold focus:outline-none"
               style={{ background: '#faf6f0', border: '1px solid rgba(200,131,74,0.2)', color: '#2d1f0e' }}
             />

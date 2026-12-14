@@ -1,5 +1,5 @@
 'use client';
-import { useState, useMemo, useEffect, Suspense } from 'react';
+import { useState, useMemo, useEffect, useCallback, useDeferredValue, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import {
@@ -43,13 +43,13 @@ export default function AttendancePage() {
 }
 
 function AttendanceInner() {
- const [hasMounted, setHasMounted] = useState(false);
+ // false for the first render (server, hydration and client navigation), then
+ // true in a follow-up render that runs after this render's effects. So, as
+ // with the old effect-set flag, no tab view mounts until the tab effects
+ // below (?tab= link, stale tab) have dispatched the resolved tab.
+ const hasMounted = useDeferredValue(true, false);
  const searchParams = useSearchParams();
  const tabParam = searchParams.get('tab');
-
- useEffect(() => {
- setHasMounted(true);
- }, []);
 
  const { user} = useSelector(state => state.auth); 
  const isManager = user === 'direct_manager' || user === 'managing_director' || user === 'hr';
@@ -92,21 +92,22 @@ function AttendanceInner() {
  const refreshWorkers = () => {
  setWorkerRefreshKey(k => k + 1);
  };
-   const handleTabChange = (key) => {
+   // Stable (dispatch never changes), so it is safe in the effect deps below.
+   const handleTabChange = useCallback((key) => {
     dispatch(setActiveTab(key));
-  };
+  }, [dispatch]);
 
  useEffect(() => {
  if (defaultTab && !activeTab) {
  handleTabChange(defaultTab);
  }
- }, [defaultTab, activeTab]);
+ }, [defaultTab, activeTab, handleTabChange]);
 
  useEffect(() => {
  if (tabs.length > 0 && !tabs.find(t => t.key === activeTab)) {
  handleTabChange(tabs[0].key);
  }
- }, [tabs, activeTab]);
+ }, [tabs, activeTab, handleTabChange]);
 
  // A link can open a tab directly, e.g. ?tab=admin from the DM dashboard's
  // "Workers In Today" card — if this user can see that tab.

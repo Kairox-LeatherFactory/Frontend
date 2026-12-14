@@ -4,10 +4,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { localDateStr, localDateOf } from './localDate.js';
-import { isCuttingRowVisible, apiErrorText } from './cuttingRowFilter.js';
+import {
+  splitCuttingRows, finishedStage, rowSheetTotals, resolveCutterName, apiErrorText,
+} from './cuttingRowFilter.js';
 
 const draft = (o = {}) => ({ row_id: 'r', status: 'DRAFT', article: '450 MADRAS', colour: '31', work_date: '2026-12-11', ...o });
 const approved = (o = {}) => draft({ status: 'APPROVED', approved_at: '2026-12-14T06:07:17.907743Z', ...o });
+const logged = (o = {}) => approved({ status: 'LOGGED', logged_at: '2026-12-14T09:00:00Z', ...o });
+const ids = (list) => list.map((r) => r.row_id);
 
 test('localDateStr is the LOCAL calendar day, not the UTC one', () => {
   const d = new Date(2026, 11, 14, 0, 30); // 00:30 local on 14-Dec
@@ -37,34 +41,71 @@ test('localDateOf converts a UTC server timestamp to the local day it fell on', 
   assert.equal(localDateOf(null), '');
 });
 
-test('a draft from an earlier day is visible when the header is on today', () => {
-  assert.equal(isCuttingRowVisible(draft(), { workDate: '2026-12-14', colour: '31' }), true);
+test('drafts go to OPEN, approved + completed go to FINISHED, cancelled to neither', () => {
+  const rows = [
+    draft({ row_id: 'd1' }),
+    approved({ row_id: 'a1' }),
+    logged({ row_id: 'l1' }),
+    draft({ row_id: 'x1', status: 'CANCELLED' }),
+    draft({ row_id: 'r1', status: 'REOPENED' }),
+  ];
+  const { open, finished } = splitCuttingRows(rows);
+  assert.deepEqual(ids(open), ['d1', 'r1']);
+  assert.deepEqual(ids(finished).sort(), ['a1', 'l1']);
 });
 
-test('drafts stay visible when the header is left on YESTERDAY (empty-grid bug)', () => {
-  assert.equal(isCuttingRowVisible(draft(), { workDate: '2026-12-13', colour: '31' }), true);
+test('EVERY finished row of the style shows — old ones are not hidden by any date', () => {
+  // The reported bug: rows approved on earlier days vanished while the header
+  // was on today. The split takes no date at all.
+  const rows = [
+    approved({ row_id: 'old', work_date: '2026-11-02', approved_at: '2026-11-03T05:00:00Z' }),
+    logged({ row_id: 'older', work_date: '2026-10-01', logged_at: '2026-10-02T05:00:00Z' }),
+    approved({ row_id: 'today' }),
+  ];
+  assert.equal(splitCuttingRows(rows).finished.length, 3);
 });
 
-test('re-dating a draft to another day never hides it (vanishing-row bug)', () => {
-  for (const wd of ['2026-12-13', '2026-12-14', '2026-12-15']) {
-    assert.equal(isCuttingRowVisible(draft({ work_date: '2026-12-14' }), { workDate: wd }), true, wd);
-    assert.equal(isCuttingRowVisible(draft({ work_date: '2026-12-20' }), { workDate: wd }), true, wd);
-  }
+test('finished rows are listed newest first (logged, else approved, else work date)', () => {
+  const rows = [
+    approved({ row_id: 'mid', approved_at: '2026-12-10T05:00:00Z' }),
+    logged({ row_id: 'newest', logged_at: '2026-12-13T05:00:00Z', approved_at: '2026-12-01T05:00:00Z' }),
+    approved({ row_id: 'oldest', approved_at: null, work_date: '2026-11-20' }),
+  ];
+  assert.deepEqual(ids(splitCuttingRows(rows).finished), ['newest', 'mid', 'oldest']);
 });
 
-test('finished rows show only on the day they were dated / approved / logged', () => {
-  const day = localDateOf('2026-12-14T06:07:17.907743Z');
-  assert.equal(isCuttingRowVisible(approved(), { workDate: day }), true);
-  assert.equal(isCuttingRowVisible(approved(), { workDate: '2026-12-11' }), true); // its work_date
-  assert.equal(isCuttingRowVisible(approved(), { workDate: '2026-12-01' }), false);
-  assert.equal(isCuttingRowVisible(approved({ status: 'LOGGED', logged_at: '2026-12-01T05:00:00Z' }),
-    { workDate: localDateOf('2026-12-01T05:00:00Z') }), true);
+test('open rows keep the backend order (size, then created)', () => {
+  const rows = [draft({ row_id: 'b' }), draft({ row_id: 'a' }), draft({ row_id: 'c' })];
+  assert.deepEqual(ids(splitCuttingRows(rows).open), ['b', 'a', 'c']);
 });
 
-test('article and colour filters are case-insensitive and still apply to drafts', () => {
-  assert.equal(isCuttingRowVisible(draft(), { colour: '42' }), false);
-  assert.equal(isCuttingRowVisible(draft(), { article: '450 madras' }), true);
-  assert.equal(isCuttingRowVisible(draft(), { article: 'GOAT SUEDE' }), false);
+test('article and colour filters are case-insensitive and apply to both sections', () => {
+  const rows = [draft({ row_id: 'd' }), logged({ row_id: 'l' })];
+  assert.equal(splitCuttingRows(rows, { colour: '42' }).open.length, 0);
+  assert.equal(splitCuttingRows(rows, { colour: '42' }).finished.length, 0);
+  assert.equal(splitCuttingRows(rows, { article: '450 madras' }).finished.length, 1);
+  assert.equal(splitCuttingRows(rows, { article: 'GOAT SUEDE' }).open.length, 0);
+});
+
+test('badge: LOGGED is Completed (no reopen), APPROVED is Approved (reopenable)', () => {
+  assert.deepEqual(
+    [finishedStage(logged()).key, finishedStage(logged()).canReopen], ['completed', false]);
+  assert.deepEqual(
+    [finishedStage(approved()).key, finishedStage(approved()).canReopen], ['approved', true]);
+});
+
+test('rowSheetTotals counts hides and sums their dcm', () => {
+  assert.deepEqual(rowSheetTotals({ sheets: [{ dcm: 12.5 }, { dcm: '13' }, { dcm: null }] }), { count: 3, dcm: 25.5 });
+  assert.deepEqual(rowSheetTotals({}), { count: 0, dcm: 0 });
+});
+
+test('cutter name falls back to the id lookup when the cutter is absent today', () => {
+  const names = new Map([['e1', 'Kumar']]);
+  assert.equal(resolveCutterName({ cutter_name: 'Ravi', cutter_employee_id: 'e1' }, names), 'Ravi');
+  assert.equal(resolveCutterName({ cutter_name: null, cutter_employee_id: 'e1' }, names), 'Kumar');
+  assert.equal(resolveCutterName({ cutter_employee_id: 'e1' }, { e1: { name: 'Kumar' } }), 'Kumar');
+  assert.equal(resolveCutterName({ cutter_employee_id: 'e9' }, names), '');
+  assert.equal(resolveCutterName({}, names), '');
 });
 
 test('apiErrorText reads FastAPI detail (string or list), then message', () => {

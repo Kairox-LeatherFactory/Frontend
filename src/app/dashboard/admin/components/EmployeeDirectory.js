@@ -31,22 +31,27 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
     skip: !isSearching,
   });
 
-  useEffect(() => {
+  // Merge each fetched page into loadedEmployees whenever the page data or the
+  // page number changes (adjust-state-during-render instead of an effect).
+  const [syncedPage, setSyncedPage] = useState({ data: undefined, page });
+  if (empPageData !== syncedPage.data || page !== syncedPage.page) {
+    setSyncedPage({ data: empPageData, page });
     const items = empPageData?.items;
-    if (!Array.isArray(items)) return;
-    setLoadedEmployees((prev) => {
-      if (page === 1) return items;
-      const seen = new Set(prev.map((e) => e.id));
-      const next = [...prev];
-      for (const e of items) {
-        if (!seen.has(e.id)) {
-          seen.add(e.id);
-          next.push(e);
+    if (Array.isArray(items)) {
+      setLoadedEmployees((prev) => {
+        if (page === 1) return items;
+        const seen = new Set(prev.map((e) => e.id));
+        const next = [...prev];
+        for (const e of items) {
+          if (!seen.has(e.id)) {
+            seen.add(e.id);
+            next.push(e);
+          }
         }
-      }
-      return next;
-    });
-  }, [empPageData, page]);
+        return next;
+      });
+    }
+  }
 
   const [updateEmployee] = useUpdateEmployeeMutation();
   const [deleteEmployee] = useDeleteEmployeeMutation();
@@ -146,10 +151,6 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
     return matchesSearch && matchesFilter;
   }), [safeEmployees, search, wageFilter]);
 
-  useEffect(() => {
-    setVisibleCount(PER_PAGE);
-  }, [search, wageFilter]);
-
   const totalEmployees = isSearching ? filteredEmployees.length : (empPageData?.total ?? safeEmployees.length);
   const hasMoreServer = !isSearching && (
     (totalEmployees > 0 && loadedEmployees.length < totalEmployees && empPageData?.has_more !== false) ||
@@ -199,7 +200,7 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
             <Filter className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: '#9a7a5a' }} />
             <select
               value={wageFilter}
-              onChange={e => setWageFilter(e.target.value)}
+              onChange={e => { setWageFilter(e.target.value); setVisibleCount(PER_PAGE); }}
               className="h-9 rounded-lg pl-9 pr-3 text-xs font-bold focus:outline-none appearance-none cursor-pointer"
               style={{ background: '#faf6f0', border: '1px solid rgba(200,131,74,0.2)', color: '#2d1f0e' }}
             >
@@ -214,7 +215,7 @@ export function EmployeeDirectory({ employees, loading, showToast }) {
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: '#9a7a5a' }} />
             <input
               type="text" placeholder="Search workers…"
-              value={search} onChange={e => setSearch(e.target.value)}
+              value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(PER_PAGE); }}
               className="h-9 w-52 rounded-lg pl-9 pr-3 text-xs font-semibold focus:outline-none"
               style={{ background: '#faf6f0', border: '1px solid rgba(200,131,74,0.2)', color: '#2d1f0e' }}
             />

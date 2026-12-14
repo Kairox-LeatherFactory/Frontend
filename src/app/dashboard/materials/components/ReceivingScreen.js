@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { CheckCircle2, Loader2, PackagePlus, PackageCheck } from 'lucide-react';
 import { useGetMaterialLotQuery, useGetMaterialLotsQuery, useReceiveMaterialsMutation }
     from '@/store/slices/materialApiSlice';
@@ -22,15 +22,18 @@ export function ReceivingScreen({ showToast, prefill , onSuccess}) {
     const [mismatch, setMismatch] = useState(null);
     const [result, setResult] = useState(null);
 
-    // Sync prefill changes
-    useEffect(() => {
+    // Sync prefill changes (adjusted during render when the prefill prop changes;
+    // the initial values above already come from the first prefill)
+    const [prevPrefill, setPrevPrefill] = useState(prefill);
+    if (prefill !== prevPrefill) {
+        setPrevPrefill(prefill);
         if (prefill?.lotId) {
             setLotId(prefill.lotId);
         }
         if (prefill?.orderId) {
             setSupplierOrderId(prefill.orderId);
         }
-    }, [prefill]);
+    }
 
     // Live query for active lot details
     const { data: lot, isLoading: lotLoading } = useGetMaterialLotQuery(lotId, { skip: !lotId });

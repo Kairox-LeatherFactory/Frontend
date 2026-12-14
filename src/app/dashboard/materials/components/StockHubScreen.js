@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useEffectEvent } from 'react';
 import { Search, Loader2, CheckCircle2, AlertTriangle, ChevronRight, Truck, PackageCheck, AlertCircle } from 'lucide-react';
 import {
     useGetMaterialSpecQuery,
@@ -74,29 +74,47 @@ export function StockHubScreen({ showToast, canOrder, onOpenOrder, canEdit, canA
         return [];
     };
 
-    const runCheck = useCallback(async () => {
-        if (!category) return;
-        setLoading(true);
-        try {
-            const params = { category, subtype: subtype || undefined, ...filters };
-            if (required !== '') params.required = required;
-            Object.keys(params).forEach((k) => { if (!params[k]) delete params[k]; });
-            const [stockRes, lotsRes] = await Promise.all([
-                triggerGetStock(params).unwrap(),
-                triggerGetLots(params).unwrap(),
-            ]);
-            setStock(stockRes);
-            setLots(lotsRes.lots || []);
-        } catch (e) {
-            showToast(errMsg(e), 'error');
-        } finally {
-            setLoading(false);
-        }
+    // Fires the stock + lots requests; state is only touched once they settle.
+    const fetchCheck = useCallback(() => {
+        const params = { category, subtype: subtype || undefined, ...filters };
+        if (required !== '') params.required = required;
+        Object.keys(params).forEach((k) => { if (!params[k]) delete params[k]; });
+        return Promise.all([
+            triggerGetStock(params).unwrap(),
+            triggerGetLots(params).unwrap(),
+        ])
+            .then(([stockRes, lotsRes]) => {
+                setStock(stockRes);
+                setLots(lotsRes.lots || []);
+            })
+            .catch((e) => {
+                showToast(errMsg(e), 'error');
+            })
+            .finally(() => {
+                setLoading(false);
+            });
     }, [category, subtype, filters, required, showToast, triggerGetLots, triggerGetStock]);
 
+    const runCheck = useCallback(() => {
+        if (!category) return;
+        setLoading(true);
+        return fetchCheck();
+    }, [category, fetchCheck]);
+
+    // Auto-check on mount and whenever category/subtype change. The spinner is
+    // switched on during render (below) so the effect itself only fetches.
+    const [checkedSpec, setCheckedSpec] = useState(null);
+    if (!checkedSpec || checkedSpec.category !== category || checkedSpec.subtype !== subtype) {
+        setCheckedSpec({ category, subtype });
+        if (category) setLoading(true);
+    }
+    // Effect event: reads the latest filters/required without re-running on them.
+    const checkForSpec = useEffectEvent(() => {
+        if (category) fetchCheck();
+    });
     useEffect(() => {
-        runCheck();
-    }, [category, subtype]); // eslint-disable-line react-hooks/exhaustive-deps
+        checkForSpec();
+    }, [category, subtype]);
 
     const shortBy = stock?.short_by ?? 0;
 
@@ -272,7 +290,7 @@ export function StockHubScreen({ showToast, canOrder, onOpenOrder, canEdit, canA
                         ) : (
                             <div className="p-4 text-xs font-bold text-rose-700 bg-rose-50/40 flex items-center gap-2">
                                 <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                                No lots found for this specification — shortage of {shortBy.toFixed(1)} {stock?.uom || 'units'}. Use "Add Material" or raise a Supplier Order.
+                                No lots found for this specification — shortage of {shortBy.toFixed(1)} {stock?.uom || 'units'}. Use &quot;Add Material&quot; or raise a Supplier Order.
                             </div>
                         )}
                     </div>

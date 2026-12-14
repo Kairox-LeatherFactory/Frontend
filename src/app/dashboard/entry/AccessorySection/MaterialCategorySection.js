@@ -33,9 +33,20 @@ export default function MaterialCategorySection({
 
   const activeSubtype = subtypes ? form.subtype : undefined;
 
+  // The lots effect below re-runs whenever these inputs change; raise
+  // lotsLoading in that same render instead of synchronously in the effect.
+  const [prevLotsDeps, setPrevLotsDeps] = useState({ showForm, category, activeSubtype, minimalFields, token });
+  if (
+    prevLotsDeps.showForm !== showForm || prevLotsDeps.category !== category ||
+    prevLotsDeps.activeSubtype !== activeSubtype || prevLotsDeps.minimalFields !== minimalFields ||
+    prevLotsDeps.token !== token
+  ) {
+    setPrevLotsDeps({ showForm, category, activeSubtype, minimalFields, token });
+    if (showForm && token && !minimalFields) setLotsLoading(true);
+  }
+
   useEffect(() => {
     if (!showForm || !token || minimalFields) return;
-    setLotsLoading(true);
     triggerGetMaterialLots({ category, subtype: activeSubtype }).unwrap()
       .then((res) => setLots(res?.lots || []))
       .catch(() => setLots([]))
