@@ -1,13 +1,44 @@
 'use client';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { Users, Search, Loader2, Barcode, Printer, RefreshCw, XCircle } from 'lucide-react';
 import SpotlightCard from '@/components/SpotlightCard';
 import { fadeUpItem, rowStagger } from '@/lib/motionVariants';
 import { ROLE_COLORS, EmployeeIdCardModal } from './shared';
-import { usePatchEmployeeBarcodeMutation } from '@/store/slices/adminApiSlice';
+import { usePatchEmployeeBarcodeMutation, useGetUsersPageQuery, useGetUsersQuery } from '@/store/slices/adminApiSlice';
 export function UsersDirectory({ users, employees, loading, refreshUsers, showToast }) {
    const [search, setSearch] = useState('');
+   const [page, setPage] = useState(1);
+   const PER_PAGE = 10;
+   const [loadedUsers, setLoadedUsers] = useState([]);
+   const [visibleCount, setVisibleCount] = useState(PER_PAGE);
+   const loadMoreRef = useRef(null);
+   const isSearching = search.trim().length > 0;
+
+   const { data: usersPageData, isFetching: usersPageFetching } = useGetUsersPageQuery(
+     { limit: PER_PAGE, offset: (page - 1) * PER_PAGE },
+     { skip: isSearching }
+   );
+   const { data: allUsersData = [], isFetching: allUsersFetching } = useGetUsersQuery(undefined, {
+     skip: !isSearching,
+   });
+
+   useEffect(() => {
+     const items = usersPageData?.items;
+     if (!Array.isArray(items)) return;
+     setLoadedUsers((prev) => {
+       if (page === 1) return items;
+       const seen = new Set(prev.map((u) => u.id));
+       const next = [...prev];
+       for (const u of items) {
+         if (!seen.has(u.id)) {
+           seen.add(u.id);
+           next.push(u);
+         }
+       }
+       return next;
+     });
+   }, [usersPageData, page]);
   const [selectedEmployeeModal, setSelectedEmployeeModal] = useState(null);
   const [barcodeActionLoading, setBarcodeActionLoading] = useState({});
 // ADD:
@@ -76,9 +107,57 @@ const [patchEmployeeBarcode] = usePatchEmployeeBarcodeMutation();
     (u.name && employeesByName.get(u.name.trim().toLowerCase())) ||
     null;
 
-  const filteredUsers = safeUsers.filter(u =>
-    !search || u.name?.toLowerCase().includes(search.toLowerCase()) || u.role?.toLowerCase().includes(search.toLowerCase())
+  const fullUsersList = useMemo(() => {
+    const src = Array.isArray(allUsersData) && allUsersData.length > 0 ? allUsersData : safeUsers;
+    return src;
+  }, [allUsersData, safeUsers]);
+
+  const activeSource = isSearching ? fullUsersList : (loadedUsers.length > 0 ? loadedUsers : safeUsers);
+
+  const filteredUsers = useMemo(() => activeSource.filter(u =>
+    !search ||
+    u.name?.toLowerCase().includes(search.toLowerCase()) ||
+    u.role?.toLowerCase().includes(search.toLowerCase()) ||
+    u.phone?.includes(search)
+  ), [activeSource, search]);
+
+  useEffect(() => {
+    setVisibleCount(PER_PAGE);
+  }, [search]);
+
+  const totalUsers = isSearching ? filteredUsers.length : (usersPageData?.total ?? activeSource.length);
+  const hasMoreServer = !isSearching && (
+    (totalUsers > 0 && loadedUsers.length < totalUsers && usersPageData?.has_more !== false) ||
+    (usersPageData?.has_more === true && loadedUsers.length > 0)
   );
+  const hasMoreLocal = visibleCount < filteredUsers.length;
+  const hasMore = hasMoreServer || hasMoreLocal;
+
+  const pagedUsers = useMemo(
+    () => filteredUsers.slice(0, visibleCount),
+    [filteredUsers, visibleCount]
+  );
+
+  useEffect(() => {
+    if (loading || !hasMore || usersPageFetching) return;
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          if (hasMoreLocal) {
+            setVisibleCount((c) => c + PER_PAGE);
+          } else if (hasMoreServer) {
+            setPage((p) => p + 1);
+            setVisibleCount((c) => c + PER_PAGE);
+          }
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loading, hasMore, hasMoreLocal, hasMoreServer, usersPageFetching, loadedUsers.length, visibleCount]);
 
   return (
     <>
@@ -88,7 +167,7 @@ const [patchEmployeeBarcode] = usePatchEmployeeBarcodeMutation();
           <h3 className="text-lg font-extrabold flex items-center gap-2" style={{ color: '#2d1f0e' }}>
             <Users className="w-5 h-5" style={{ color: '#c8834a' }} /> System Users Directory
             <span className="text-xs font-black px-2 py-0.5 rounded-full" style={{ background: '#faf6f0', color: '#a86022', border: '1px solid rgba(200,131,74,0.2)' }}>
-              {users.length}
+              {totalUsers}
             </span>
           </h3>
           <div className="relative">
@@ -121,14 +200,14 @@ const [patchEmployeeBarcode] = usePatchEmployeeBarcodeMutation();
                 </tr>
               </thead>
               <motion.tbody variants={rowStagger} initial="hidden" animate="show">
-                {filteredUsers.length === 0 ? (
+                {pagedUsers.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-14 text-center font-semibold" style={{ color: '#9a7a5a' }}>
                       <Users className="w-10 h-10 mx-auto mb-2 opacity-30" />
                       No users found.
                     </td>
                   </tr>
-                ) : filteredUsers.map(u => {
+                ) : pagedUsers.map(u => {
                   const roleCfg = ROLE_COLORS[u.role] || { bg: '#faf6f0', color: '#a86022', border: 'rgba(200,131,74,0.25)', label: u.role };
                   const barcodeTag = u.employee_barcode || findMatchingEmployee(u)?.employee_barcode || `EMP-${String(u.id || '000000').padStart(6, '0')}`;
                   const empId = u.id || u.employee_id;
@@ -208,6 +287,16 @@ const [patchEmployeeBarcode] = usePatchEmployeeBarcodeMutation();
                 })}
               </motion.tbody>
             </table>
+          </div>
+        )}
+        {!loading && (
+          <div ref={loadMoreRef} className="px-5 py-3 border-t flex items-center justify-between text-xs font-semibold text-slate-400" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
+            <span>
+              Showing {pagedUsers.length} of {totalUsers} users
+            </span>
+            {(usersPageFetching || (isSearching && allUsersFetching)) ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#c8834a]" />
+            ) : null}
           </div>
         )}
       </SpotlightCard>
