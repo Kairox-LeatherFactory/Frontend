@@ -136,6 +136,12 @@ export const apiSlice = createApi({
       query: ({ row_id, payload }) => ({ url: `/api/v1/cutting/rows/${row_id}`, method: 'PATCH', body: payload }),
       invalidatesTags: ['CuttingGrid']
     }),
+    // POST /cutting/rows/assign — the only way to CLEAR a cutter (an explicit
+    // null). PATCH /cutting/rows/{id} ignores null and rejects "" as a UUID.
+    assignCuttingCutters: builder.mutation({
+      query: (assignments) => ({ url: '/api/v1/cutting/rows/assign', method: 'POST', body: { assignments } }),
+      invalidatesTags: ['CuttingGrid']
+    }),
     approveCuttingRow: builder.mutation({
       query: (arg) => {
         const row_id = typeof arg === 'string' ? arg : arg.row_id;
@@ -488,6 +494,7 @@ export const {
   useGetCuttingSheetQuery,
   useLazyGetCuttingSheetQuery,
   useGenerateCuttingRowsMutation,
+  useAssignCuttingCuttersMutation,
   useCreateCuttingSheetMutation,
   useUpdateCuttingSheetMutation,
   useDeleteCuttingSheetMutation,

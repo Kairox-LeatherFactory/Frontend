@@ -10,6 +10,7 @@ import {
   useLazyGetCuttingGridQuery,
   useLazyGetCuttingSheetQuery,
   useGenerateCuttingRowsMutation,
+  useAssignCuttingCuttersMutation,
   useCreateCuttingSheetMutation,
   useUpdateCuttingSheetMutation,
   useDeleteCuttingSheetMutation,
@@ -23,7 +24,8 @@ import {
 import { useGetAttendanceTodayQuery } from '@/store/slices/attendanceApiSlice';
 import { useDispatch } from 'react-redux';
 import { setMessages } from '@/store/slices/entrySlice';
-import { localDateStr, localDateOf } from '@/lib/localDate';
+import { localDateStr } from '@/lib/localDate';
+import { isCuttingRowVisible, isFinishedRow, apiErrorText } from '@/lib/cuttingRowFilter';
 
 const toastListeners = new Set();
 
@@ -365,7 +367,7 @@ export default function CuttingSheetSection() {
       setReopenTargetRow(null);
       setReopenReasonText('');
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to reopen row');
+      toast.error(apiErrorText(err, 'Failed to reopen row'));
     }
   };
 
@@ -381,27 +383,11 @@ export default function CuttingSheetSection() {
   //
   // The header date only narrows FINISHED rows (approved / logged): those show
   // on the day they were dated, approved or logged — the cutting-history view.
+  // The rule itself lives in lib/cuttingRowFilter.js (unit-tested).
   useEffect(() => {
     if (accumulatedGridData?.rows && Array.isArray(accumulatedGridData.rows)) {
-      const filtered = accumulatedGridData.rows.filter(r => {
-        // Article & Colour filter (if selected in top bar)
-        if (selectedArticle && r.article && r.article.toLowerCase() !== selectedArticle.toLowerCase()) {
-          return false;
-        }
-        if (colour && (r.colour || r.color) && (r.colour || r.color).toLowerCase() !== colour.toLowerCase()) {
-          return false;
-        }
-
-        const isFinished = r.status === 'APPROVED' || r.status === 'ISSUED' || r.status === 'LOGGED';
-        if (!isFinished || !workDate) return true;
-
-        const rowDate = String(r.work_date || r.date || '').slice(0, 10);
-        return rowDate === workDate
-          || localDateOf(r.approved_at) === workDate
-          || localDateOf(r.logged_at) === workDate;
-      });
-
-      setRows(filtered);
+      const opts = { workDate, article: selectedArticle, colour };
+      setRows(accumulatedGridData.rows.filter(r => isCuttingRowVisible(r, opts)));
     }
   }, [accumulatedGridData, workDate, selectedArticle, colour]);
   const handleGenerate = async () => {
@@ -816,6 +802,7 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
   const [updateSheet] = useUpdateCuttingSheetMutation();
   const [deleteSheet] = useDeleteCuttingSheetMutation();
   const [updateRowMutation] = useUpdateCuttingRowMutation();
+  const [assignCutters] = useAssignCuttingCuttersMutation();
   const [approveRow, { isLoading: isApproving }] = useApproveCuttingRowMutation();
   // const [reopenRow, { isLoading: isReopening }] = useReopenCuttingRowMutation();
   // const [fetchSheetDetail] = useLazyGetCuttingSheetQuery();
@@ -826,7 +813,7 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
   const [rcNo, setRcNo] = useState(row.rc_no || row.rc_number || '');
   const [sizeVal, setSizeVal] = useState(row.size || row.size_name || '');
 
-  const isLocked = row.status === 'APPROVED' || row.status === 'ISSUED' || row.status === 'LOGGED';
+  const isLocked = isFinishedRow(row);
 
   // THE DATE CELL SHOWS WHAT IS STORED — the day this garment is/was cut (the
   // Excel's DATE column; it is printed on the sheet and not used by payroll —
@@ -854,25 +841,16 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
     const numValue = parseFloat(value);
     const existingSheet = sheets[sheetIndex];
 
-    // 1. Value removed / cleared from existing cell: PATCH without payload
+    // 1. Value removed / cleared from an existing cell = the cutter HANDED THE
+    //    HIDE BACK → DELETE it off the row (it returns to the shelf). This used to
+    //    send PATCH with an empty body, which the backend rejects (dcm is
+    //    required), so clearing a cell always failed with "Failed to clear sheet".
     if (!value || isNaN(numValue) || numValue <= 0) {
-      if (!existingSheet) return;
-      setLoadingCells(prev => ({ ...prev, [sheetIndex]: true }));
-      try {
-        const sheetId = existingSheet.id || existingSheet.sheet_id;
-        const res = await updateSheet({
-          row_id: row.row_id || row.id,
-          sheet_id: sheetId,
-          payload: {}
-        }).unwrap();
-        updateRowInState(res.row || res);
-        toast.success('Sheet cleared');
-      } catch (err) {
-        toast.error(err?.data?.message || 'Failed to clear sheet');
-        setLocalCells(prev => ({ ...prev, [sheetIndex]: existingSheet.dcm }));
-      } finally {
-        setLoadingCells(prev => ({ ...prev, [sheetIndex]: false }));
+      if (!existingSheet) {
+        setLocalCells(prev => { const n = { ...prev }; delete n[sheetIndex]; return n; });
+        return;
       }
+      await handleDeleteSheet(sheetIndex, existingSheet);
       return;
     }
 
@@ -950,13 +928,9 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
       });
       toast.success('Sheet deleted');
     } catch (err) {
-      const errorMsg =
-        (typeof err?.data?.detail === 'string' && err.data.detail) ||
-        (Array.isArray(err?.data?.detail) && err.data.detail.map(d => d.msg || d.detail || JSON.stringify(d)).join('; ')) ||
-        err?.data?.message ||
-        err?.message ||
-        'Failed to delete sheet';
-      toast.error(errorMsg);
+      toast.error(apiErrorText(err, 'Failed to delete sheet'));
+      // Put the hide's value back in the cell — it is still on the row.
+      setLocalCells(prev => ({ ...prev, [sheetIndex]: existingSheet.dcm }));
     } finally {
       setLoadingCells(prev => ({ ...prev, [sheetIndex]: false }));
     }
@@ -984,7 +958,11 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
       updateRowInState(res.row || res);
       toast.success(`${field.toUpperCase()} updated`);
     } catch (err) {
-      toast.error(err?.data?.message || `Failed to update ${field}`);
+      toast.error(apiErrorText(err, `Failed to update ${field}`));
+      // Show what is actually saved, not the rejected edit.
+      if (field === 'work_date') setDateVal(storedRowDate || workDate || localDateStr());
+      if (field === 'rc_no') setRcNo(row.rc_no || row.rc_number || '');
+      if (field === 'size') setSizeVal(row.size || row.size_name || '');
     }
   };
 
@@ -1112,18 +1090,23 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
           disabled={isLocked}
           onChange={async (e) => {
             const selectedId = e.target.value;
-            const selectedWorker = presentWorkers.find(w => String(w.id) === String(selectedId));
-            const payload = { cutter_employee_id: selectedId };
-            if (selectedWorker?.name) {
-              payload.cutter_name = selectedWorker.name;
-              payload.name = selectedWorker.name;
-            }
+            const rowId = row.row_id || row.id;
             try {
-              const res = await updateRowMutation({ row_id: row.row_id || row.id, payload }).unwrap();
+              if (!selectedId) {
+                // "-- Select --" = take the cutter OFF. PATCH would send "" (not
+                // a UUID → 422); the assign endpoint clears on an explicit null.
+                const res = await assignCutters([{ row_id: rowId, cutter_employee_id: null }]).unwrap();
+                if (res?.rejected?.length) throw { data: { detail: res.rejected[0].reason } };
+                const cleared = (res?.rows || [])[0];
+                if (cleared) updateRowInState(cleared);
+                toast.success('Worker removed');
+                return;
+              }
+              const res = await updateRowMutation({ row_id: rowId, payload: { cutter_employee_id: selectedId } }).unwrap();
               updateRowInState(res.row || res);
               toast.success('Worker assigned');
             } catch (err) {
-              toast.error(err?.data?.message || 'Failed to assign worker');
+              toast.error(apiErrorText(err, 'Failed to assign worker'));
             }
           }}
           className="w-full h-9 px-1 text-center font-bold text-slate-800 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-slate-300 transition-all text-xs cursor-pointer min-w-[100px]"
