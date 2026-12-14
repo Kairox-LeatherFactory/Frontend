@@ -132,7 +132,6 @@ export default function StyleStageProgress() {
     ? Math.round(orderDetail.total_quantity * orderDetail.completion_pct / 100)
     : null;
   const orderBalanceQty = orderCompletedQty != null ? orderDetail.total_quantity - orderCompletedQty : null;
-  console.log("PIECE DATA:", pieceOptions[0]);
   return (
     <div className="space-y-8 animate-fade-in">
 

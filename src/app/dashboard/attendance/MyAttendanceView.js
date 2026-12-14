@@ -1,11 +1,11 @@
 // attendance view and check in and checkout logic code
 'use client';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useSelector } from 'react-redux';
 import { Timer, Loader2, LogIn, LogOut, Clock, Zap, CalendarDays } from 'lucide-react';
 import SpotlightCard from '@/components/SpotlightCard';
 import { motion } from 'framer-motion';
-import {AlertBanner, padTime, fmtTime, Badge, fmtDate, Paginator } from './shared';
+import { AlertBanner, padTime, fmtTime, Badge, fmtDate } from './shared';
 import { 
   useGetMyStatusQuery, 
   useGetMyHistoryQuery, 
@@ -33,12 +33,41 @@ export default function MyAttendanceView() {
  const d = new Date(); d.setDate(d.getDate() - 30); return istDate(d);
  });
  const [endDate, setEndDate] = useState(() => istDate(new Date()));
+ const [page, setPage] = useState(1);
+ const PER_PAGE = 10;
+ const [loadedHistory, setLoadedHistory] = useState([]);
+ const [visibleCount, setVisibleCount] = useState(PER_PAGE);
+ const loadMoreRef = useRef(null);
+
   // --- RTK QUERY HOOKS ---
   const { data: status, isLoading: statusLoading, fulfilledTimeStamp: statusFetchedAt } = useGetMyStatusQuery();
-  const { data: historyData, isLoading: histLoading } = useGetMyHistoryQuery({ start: startDate, end: endDate });
+  const { data: historyPageData, isLoading: histLoading, isFetching: histFetching } = useGetMyHistoryQuery({
+    start: startDate,
+    end: endDate,
+    limit: PER_PAGE,
+    offset: (page - 1) * PER_PAGE,
+  });
 
+  useEffect(() => {
+    const items = historyPageData?.items;
+    if (!Array.isArray(items)) return;
+    const reversed = [...items].reverse();
+    setLoadedHistory((prev) => {
+      if (page === 1) return reversed;
+      const seen = new Set(prev.map((r) => r.id ?? r.work_date));
+      const next = [...prev];
+      for (const r of reversed) {
+        const key = r.id ?? r.work_date;
+        if (!seen.has(key)) {
+          seen.add(key);
+          next.push(r);
+        }
+      }
+      return next;
+    });
+  }, [historyPageData, page]);
 
-  const history = useMemo(() => historyData ? [...historyData].reverse() : [], [historyData]);
+  const history = loadedHistory;
 
   const [checkInApi, { isLoading: isCheckingIn }] = useCheckInMutation();
   const [checkOutApi, { isLoading: isCheckingOut }] = useCheckOutMutation();
@@ -85,9 +114,6 @@ export default function MyAttendanceView() {
     : null;
   const timerSecs = countdown ?? elapsed;
 
- const [page, setPage] = useState(1);
- const PER_PAGE = 8;
-
  const [alert, setAlert] = useState(null);
 
  const showAlert = (type, message) => {
@@ -113,8 +139,33 @@ export default function MyAttendanceView() {
       showAlert('error', apiErr(e, 'Check-out failed.'));
     }
   };
- const paginated = useMemo(() => history.slice((page - 1) * PER_PAGE, page * PER_PAGE), [history, page]);
- const totalPages = Math.ceil(history.length / PER_PAGE);
+ const totalHistory = historyPageData?.total ?? history.length;
+ const hasMoreServer = totalHistory > 0 && loadedHistory.length < totalHistory && (historyPageData?.has_more !== false);
+ const hasMoreLocal = visibleCount < history.length;
+ const hasMore = hasMoreServer || hasMoreLocal;
+
+ const paginated = useMemo(() => history.slice(0, visibleCount), [history, visibleCount]);
+
+ useEffect(() => {
+   if (!hasMore || histFetching) return;
+   const el = loadMoreRef.current;
+   if (!el) return;
+   const observer = new IntersectionObserver(
+     (entries) => {
+       if (entries[0]?.isIntersecting) {
+         if (hasMoreLocal) {
+           setVisibleCount((c) => c + PER_PAGE);
+         } else if (hasMoreServer) {
+           setPage((p) => p + 1);
+           setVisibleCount((c) => c + PER_PAGE);
+         }
+       }
+     },
+     { rootMargin: '120px' }
+   );
+   observer.observe(el);
+   return () => observer.disconnect();
+ }, [hasMore, hasMoreLocal, hasMoreServer, histFetching, loadedHistory.length, visibleCount]);
  const busy = actionLoading;
 
  return (
@@ -210,11 +261,11 @@ export default function MyAttendanceView() {
  </h3>
  <div className="flex flex-wrap items-center gap-2">
  <input type="date" value={startDate}
- onChange={(e) => { setStartDate(e.target.value); setPage(1); }}
+ onChange={(e) => { setStartDate(e.target.value); setPage(1); setVisibleCount(PER_PAGE); setLoadedHistory([]); }}
  className="px-3 py-2 text-xs font-bold rounded-xl cursor-pointer flex-1 min-w-[130px] focus:outline-none transition-all" style={{ background: '#faf6f0', border: '1px solid rgba(200,131,74,0.2)', color: '#2d1f0e' }} />
  <span className="font-bold text-xs" style={{ color: '#9a7a5a' }}>to</span>
  <input type="date" value={endDate}
- onChange={(e) => { setEndDate(e.target.value); setPage(1); }}
+ onChange={(e) => { setEndDate(e.target.value); setPage(1); setVisibleCount(PER_PAGE); setLoadedHistory([]); }}
  className="px-3 py-2 text-xs font-bold rounded-xl cursor-pointer flex-1 min-w-[130px] focus:outline-none transition-all" style={{ background: '#faf6f0', border: '1px solid rgba(200,131,74,0.2)', color: '#2d1f0e' }} />
  </div>
  </div>
@@ -298,7 +349,14 @@ export default function MyAttendanceView() {
  </motion.div>
  ))}
  </motion.div>
- <Paginator page={page} totalPages={totalPages} setPage={setPage} total={history.length} perPage={PER_PAGE} />
+ <div ref={loadMoreRef} className="pt-2 flex items-center justify-between text-xs font-semibold text-slate-400">
+   <span>
+     Showing {paginated.length} of {totalHistory} records
+   </span>
+   {histFetching ? (
+     <Loader2 className="w-3.5 h-3.5 animate-spin text-[#c8834a]" />
+   ) : null}
+ </div>
  </>
  )}
  </SpotlightCard>

@@ -1,19 +1,38 @@
 //  production logger,wages page and login page apislice
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
+import { logout } from './authSlice';
+
+const rawBaseQuery = fetchBaseQuery({
+  baseUrl: '',
+  prepareHeaders: (headers, { getState }) => {
+    const token = getState().auth?.token || (typeof window !== 'undefined' ? localStorage.getItem('kairox_token') : null);
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+    return headers;
+  },
+});
+
+const baseQueryWithReauth = async (args, api, extraOptions) => {
+  const result = await rawBaseQuery(args, api, extraOptions);
+  const url = typeof args === 'string' ? args : args?.url || '';
+  if (result?.error?.status === 401 && !url.includes('/auth/login')) {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('kairox_user');
+      localStorage.removeItem('kairox_token');
+      localStorage.removeItem('kairox_user_name');
+      api.dispatch(logout());
+      if (window.location.pathname !== '/') {
+        window.location.replace('/');
+      }
+    }
+  }
+  return result;
+};
 
 export const apiSlice = createApi({
   reducerPath: 'api',
-  baseQuery: fetchBaseQuery({
-    baseUrl: '',
-    prepareHeaders: (headers, { getState }) => {
-
-      const token = getState().auth?.token || localStorage.getItem('kairox_token');
-      if (token) {
-        headers.set('Authorization', `Bearer ${token}`);
-      }
-      return headers;
-    },
-  }),
+  baseQuery: baseQueryWithReauth,
   tagTypes: ['Attendance', 'Employee', 'SKU', 'Piece',
     'Store', 'StoreList', 'StoreSubstitutions',
     'AccessorySpec', 'AccessoryRequirement',
@@ -441,8 +460,8 @@ export const apiSlice = createApi({
       query: ({ runId, styleCode, limit, offset }) => {
         const qs = new URLSearchParams();
         if (styleCode) qs.append('style_code', styleCode);
-        if (limit) qs.append('limit', limit);
-        if (offset) qs.append('offset', offset);
+        if (limit !== undefined && limit !== null) qs.append('limit', limit);
+        if (offset !== undefined && offset !== null) qs.append('offset', offset);
         return `/api/v1/wages/runs/${encodeURIComponent(runId)}/pieces${qs.toString() ? `?${qs.toString()}` : ''}`;
       },
       providesTags: ['WageRun']
@@ -547,3 +566,35 @@ export const {
   useLazyGetWageLedgerQuery,
 
 } = apiSlice
+
+/**
+ * Fetch every page from GET /api/v1/employees so rosters and directories
+ * are not truncated by the backend's default 50-row page limit.
+ */
+export async function fetchAllEmployees(fetchWithBQ) {
+  const all = [];
+  const seen = new Set();
+  let offset = 0;
+  const limit = 200;
+  while (offset < 10000) {
+    const res = await fetchWithBQ(`/api/v1/employees?limit=${limit}&offset=${offset}`);
+    if (res.error) return { error: res.error };
+    const data = res.data;
+    const items = Array.isArray(data) ? data : data?.items || [];
+    if (items.length === 0) break;
+    let added = 0;
+    for (const item of items) {
+      const key = item?.id ?? item?.employee_id;
+      if (key == null || !seen.has(key)) {
+        if (key != null) seen.add(key);
+        all.push(item);
+        added++;
+      }
+    }
+    if (added === 0 || Array.isArray(data) || data?.has_more === false) break;
+    if (data?.has_more === undefined && typeof data?.total === 'number' && all.length >= data.total) break;
+    if (data?.has_more === undefined && typeof data?.total !== 'number' && items.length < limit) break;
+    offset += items.length;
+  }
+  return { data: all };
+}

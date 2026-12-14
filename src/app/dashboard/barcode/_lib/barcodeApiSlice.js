@@ -1,4 +1,5 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
+import { fetchAllEmployees } from '@/store/slices/apiSlice';
 import { normalizeEmployee } from './helpers';
 
 /**
@@ -35,10 +36,10 @@ export const barcodeApi = createApi({
     // Replaces: employeeDirectory, employeesLoading, employeesError, employeesReloadKey
     // ────────────────────────────────────────────────────────────────────
     getEmployees: builder.query({
-      query: () => '/api/v1/employees',
-      transformResponse: (response) => {
-        const rows = Array.isArray(response) ? response : response?.items || [];
-        return rows.map(normalizeEmployee);
+      async queryFn(_arg, _queryApi, _extraOptions, fetchWithBQ) {
+        const res = await fetchAllEmployees(fetchWithBQ);
+        if (res.error) return { error: res.error };
+        return { data: res.data.map(normalizeEmployee) };
       },
       providesTags: ['Employees'],
     }),

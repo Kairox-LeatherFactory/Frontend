@@ -8,6 +8,27 @@ export const entryApiSlice = apiSlice.injectEndpoints({
       transformResponse: (response) => Array.isArray(response) ? response : (response?.items || response?.clients || []),
       providesTags: ['Clients'],
     }),
+    getClientsPage: builder.query({
+      query: ({ includeInactive = true, limit = 9, offset = 0 } = {}) => {
+        const qs = new URLSearchParams();
+        if (includeInactive) qs.set('include_inactive', 'true');
+        qs.set('limit', String(limit));
+        qs.set('offset', String(offset));
+        return `/api/v1/clients?${qs.toString()}`;
+      },
+      transformResponse: (response) => {
+        if (Array.isArray(response)) {
+          return { items: response, total: response.length, has_more: false };
+        }
+        const items = response?.items || response?.clients || [];
+        return {
+          items,
+          total: typeof response?.total === 'number' ? response.total : items.length,
+          has_more: typeof response?.has_more === 'boolean' ? response.has_more : false,
+        };
+      },
+      providesTags: ['Clients'],
+    }),
     
     createClient: builder.mutation({
       query: (payload) => ({
@@ -90,6 +111,7 @@ export const entryApiSlice = apiSlice.injectEndpoints({
 
 export const {
   useGetClientsQuery,
+  useGetClientsPageQuery,
   useCreateClientMutation,
   useUpdateClientMutation,
   useDeleteClientMutation,
