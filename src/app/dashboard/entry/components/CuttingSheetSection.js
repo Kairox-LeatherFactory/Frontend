@@ -1922,11 +1922,23 @@ function BarcodeSticker({ code }) {
 const isUuidString = (str) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(str || '').trim());
 
 function CuttingBarcodePrintModal({ rowData, stylesList = [], onClose }) {
-  if (!rowData) return null;
-
+  // EVERY HOOK BEFORE THE EARLY RETURN. The `if (!rowData) return null` used to
+  // come first, so a render without a row called fewer hooks than one with a
+  // row — React's "Rendered more hooks than during the previous render".
   const [triggerResolve, { data: resolveData, isLoading: isResolving }] = useLazyBarcodeResolveQuery();
 
   useEffect(() => {
+    const handleAfterPrint = () => {
+      if (onClose) onClose();
+    };
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => {
+      window.removeEventListener('afterprint', handleAfterPrint);
+    };
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!rowData) return;
     const targetCode =
       rowData.short_code ||
       rowData.shortCode ||
@@ -1942,6 +1954,8 @@ function CuttingBarcodePrintModal({ rowData, stylesList = [], onClose }) {
       triggerResolve(targetCode);
     }
   }, [rowData, triggerResolve]);
+
+  if (!rowData) return null;
 
   const piece = resolveData?.piece || resolveData?.data || null;
 
@@ -1987,16 +2001,6 @@ function CuttingBarcodePrintModal({ rowData, stylesList = [], onClose }) {
     [displayStyle, displayArticle, displayColor, displaySize]
       .filter(val => val && !isUuidString(val))
       .join(' · ');
-
-  useEffect(() => {
-    const handleAfterPrint = () => {
-      if (onClose) onClose();
-    };
-    window.addEventListener('afterprint', handleAfterPrint);
-    return () => {
-      window.removeEventListener('afterprint', handleAfterPrint);
-    };
-  }, [onClose]);
 
   const handlePrint = () => {
     window.print();

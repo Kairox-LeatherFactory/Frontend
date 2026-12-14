@@ -61,6 +61,12 @@ export default function SupplierPOPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [toast, setToast] = useState(null);
 
+  // Declared before loadData, which calls it (a const is unusable before its line).
+  const showToast = (type, msg) => {
+    setToast({ type, msg });
+    setTimeout(() => setToast(null), 4000);
+  };
+
   // Load all PO & Supplier data
   const loadData = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -85,11 +91,6 @@ export default function SupplierPOPage() {
   useEffect(() => {
     loadData();
   }, [token]);
-
-  const showToast = (type, msg) => {
-    setToast({ type, msg });
-    setTimeout(() => setToast(null), 4000);
-  };
 
   // Drag and Drop Handlers for Kanban
   const [draggedPoId, setDraggedPoId] = useState(null);

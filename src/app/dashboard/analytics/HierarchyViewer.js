@@ -22,6 +22,15 @@ function getStageRank(st) {
 }
 
 export default function HierarchyViewer({ activeItem, orderTrees, styleDetails, selectedPieceCode, pieceDetail, onSelectPiece, loadingPiece }) {
+  // Before the early return: a hook after it ran only when something was
+  // selected, so selecting / clearing a client changed the hook count and React
+  // threw "Rendered more hooks than during the previous render".
+  const stages = pieceDetail?.stages;
+  const sortedStages = useMemo(() => {
+    if (!Array.isArray(stages)) return [];
+    return [...stages].sort((a, b) => getStageRank(a) - getStageRank(b));
+  }, [stages]);
+
   if (!activeItem) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center h-full text-center py-16 animate-fade-in">
@@ -37,11 +46,6 @@ export default function HierarchyViewer({ activeItem, orderTrees, styleDetails, 
 
   const style = activeItem.type === 'style' ? activeItem.data : null;
   const sDetail = style ? styleDetails[style.style_id || style.id] : null;
-
-  const sortedStages = useMemo(() => {
-    if (!pieceDetail?.stages || !Array.isArray(pieceDetail.stages)) return [];
-    return [...pieceDetail.stages].sort((a, b) => getStageRank(a) - getStageRank(b));
-  }, [pieceDetail?.stages]);
 
   return (
     <div className="space-y-6 pb-20">
