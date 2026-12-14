@@ -1,5 +1,5 @@
 'use client';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   PackageCheck,
@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   useGetMaterialArrivalsQuery,
+  useGetMaterialSpecQuery,
   useCreateLotSheetMutation,
   usePatchLotSheetMutation,
   useDeleteLotSheetMutation,
@@ -32,12 +33,20 @@ import {
   useGetMaterialLotsQuery,
   useGetLotSheetsQuery
 } from '@/store/slices/materialApiSlice';
-import { errMsg } from './shared';
+import { errMsg, MultiSelectFilterCombobox, CATEGORY_SUBTYPES } from './shared';
+
+// An arrival belongs to Deleted once the lot is retired/deleted or status says so
+const DELETED_STATUSES = ['deleted', 'retired', 'cancelled', 'archived', 'void'];
+function isArrivalDeleted(a) {
+  if (!a) return false;
+  if (a.is_deleted || a.deleted_at || a.lot_is_active === false) return true;
+  return DELETED_STATUSES.includes(String(a.status || '').toLowerCase());
+}
 
 // An arrival is done once the backend stamps completed_at, or its status says so
 const COMPLETED_STATUSES = ['completed', 'complete', 'approved', 'received', 'inspected', 'closed'];
 function isArrivalCompleted(a) {
-  if (!a) return false;
+  if (!a || isArrivalDeleted(a)) return false;
   if (a.completed_at) return true;
   return COMPLETED_STATUSES.includes(String(a.status || '').toLowerCase());
 }
@@ -46,25 +55,103 @@ export function ArrivalsScreen({ showToast }) {
   const [selectedArrival, setSelectedArrival] = useState(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [subtypeFilter, setSubtypeFilter] = useState('');
+  const EMPTY_FILTERS = { article: [], colour: [], thickness: [], size: [] };
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [page, setPage] = useState(1);
+  const PER_PAGE = 50;
+  const [loadedPending, setLoadedPending] = useState([]);
+  const [loadedCompleted, setLoadedCompleted] = useState([]);
+  const [visibleCount, setVisibleCount] = useState(PER_PAGE);
+  const loadMoreRef = useRef(null);
+
+  const { data: spec } = useGetMaterialSpecQuery(
+    { category: categoryFilter, subtype: subtypeFilter },
+    { skip: categoryFilter === 'ALL' }
+  );
 
   // GET /materials/arrivals defaults to status=PENDING, so completed ones must be asked for separately
-  const pendingQ = useGetMaterialArrivalsQuery({ status: 'PENDING' });
-  const completedQ = useGetMaterialArrivalsQuery({ status: 'COMPLETED' });
-  const isLoading = pendingQ.isLoading || completedQ.isLoading;
+  const pendingTotalRef = useRef(null);
+  const completedTotalRef = useRef(null);
+  const skipPendingPage = page > 1 && pendingTotalRef.current !== null && loadedPending.length >= pendingTotalRef.current;
+  const skipCompletedPage = page > 1 && completedTotalRef.current !== null && loadedCompleted.length >= completedTotalRef.current;
+
+  const pendingQ = useGetMaterialArrivalsQuery(
+    { status: 'PENDING', limit: PER_PAGE, offset: (page - 1) * PER_PAGE },
+    { skip: skipPendingPage }
+  );
+  const completedQ = useGetMaterialArrivalsQuery(
+    { status: 'COMPLETED', limit: PER_PAGE, offset: (page - 1) * PER_PAGE },
+    { skip: skipCompletedPage }
+  );
+  const isLoading = (pendingQ.isLoading || completedQ.isLoading) && page === 1;
+  const isFetchingMore = pendingQ.isFetching || completedQ.isFetching;
+
+  const toList = (res) => (Array.isArray(res) ? res : res?.items || res?.arrivals || []);
+
+  useEffect(() => {
+    if (typeof pendingQ.data?.total === 'number') pendingTotalRef.current = pendingQ.data.total;
+    const items = toList(pendingQ.data);
+    if (!items.length && page === 1 && pendingQ.data) {
+      setLoadedPending([]);
+      return;
+    }
+    if (!items.length) return;
+    setLoadedPending((prev) => {
+      if (page === 1) return items;
+      const seen = new Set(prev.map((a) => a.receipt_id || a.id));
+      const next = [...prev];
+      for (const a of items) {
+        const id = a.receipt_id || a.id;
+        if (!seen.has(id)) {
+          seen.add(id);
+          next.push(a);
+        }
+      }
+      return next;
+    });
+  }, [pendingQ.data, page]);
+
+  useEffect(() => {
+    if (typeof completedQ.data?.total === 'number') completedTotalRef.current = completedQ.data.total;
+    const items = toList(completedQ.data);
+    if (!items.length && page === 1 && completedQ.data) {
+      setLoadedCompleted([]);
+      return;
+    }
+    if (!items.length) return;
+    setLoadedCompleted((prev) => {
+      if (page === 1) return items;
+      const seen = new Set(prev.map((a) => a.receipt_id || a.id));
+      const next = [...prev];
+      for (const a of items) {
+        const id = a.receipt_id || a.id;
+        if (!seen.has(id)) {
+          seen.add(id);
+          next.push(a);
+        }
+      }
+      return next;
+    });
+  }, [completedQ.data, page]);
+
   const refetch = () => {
+    pendingTotalRef.current = null;
+    completedTotalRef.current = null;
+    setPage(1);
+    setVisibleCount(PER_PAGE);
     pendingQ.refetch();
     completedQ.refetch();
   };
   const rawArrivals = useMemo(() => {
-    const toList = (res) => (Array.isArray(res) ? res : res?.items || res?.arrivals || []);
     // Completed first so a receipt returned by both keeps its completed copy
     const byId = new Map();
-    for (const a of [...toList(completedQ.data), ...toList(pendingQ.data)]) {
+    for (const a of [...loadedCompleted, ...loadedPending]) {
       const id = a.receipt_id || a.id;
       if (!byId.has(id)) byId.set(id, a);
     }
     return [...byId.values()];
-  }, [pendingQ.data, completedQ.data]);
+  }, [loadedCompleted, loadedPending]);
 
   // Sort by recent / descending
   const sortedArrivals = useMemo(() => {
@@ -80,31 +167,102 @@ export function ArrivalsScreen({ showToast }) {
 
   // Counts for status tabs
   const pendingCount = useMemo(() => {
-    return rawArrivals.filter((a) => {
-      const isCompleted = isArrivalCompleted(a);
-      return !isCompleted;
-    }).length;
+    return rawArrivals.filter((a) => !isArrivalDeleted(a) && !isArrivalCompleted(a)).length;
   }, [rawArrivals]);
 
   const completedCount = useMemo(() => {
-    return rawArrivals.filter((a) => {
-      const isCompleted = isArrivalCompleted(a);
-      return isCompleted;
-    }).length;
+    return rawArrivals.filter((a) => !isArrivalDeleted(a) && isArrivalCompleted(a)).length;
   }, [rawArrivals]);
 
-  // Filtered by selected tab
+  const deletedCount = useMemo(() => {
+    return rawArrivals.filter((a) => isArrivalDeleted(a)).length;
+  }, [rawArrivals]);
+
+  // Base arrivals matching status + category + subtype (used to build filter dropdown options)
+  const scopedArrivals = useMemo(() => {
+    return sortedArrivals
+      .filter((arrival) => {
+        const isDeleted = isArrivalDeleted(arrival);
+        if (statusFilter === 'DELETED') return isDeleted;
+        if (isDeleted) return false;
+        const isCompleted = isArrivalCompleted(arrival);
+        if (statusFilter === 'PENDING') return !isCompleted;
+        if (statusFilter === 'COMPLETED') return isCompleted;
+        return true; // 'ALL' (active arrivals)
+      })
+      .filter((arrival) => categoryFilter === 'ALL' || arrival.category === categoryFilter)
+      .filter((arrival) => !subtypeFilter || arrival.subtype === subtypeFilter);
+  }, [sortedArrivals, statusFilter, categoryFilter, subtypeFilter]);
+
+  const filterFields = useMemo(() => {
+    if (categoryFilter !== 'ALL' && spec?.filters?.length) return spec.filters;
+    return ['article', 'colour', 'thickness', 'size'];
+  }, [categoryFilter, spec]);
+
+  const getFilterOptions = (field) => {
+    if (!scopedArrivals.length) return [];
+    let source = scopedArrivals;
+    if (field === 'colour' && (filters.article || []).length > 0) {
+      source = scopedArrivals.filter((a) => filters.article.includes(a.article));
+    }
+    const set = new Set(source.map((a) => a[field]).filter(Boolean));
+    return Array.from(set).sort().map((v) => ({ value: String(v), label: String(v) }));
+  };
+
+  const hasActiveFilters = useMemo(
+    () => Object.values(filters).some((arr) => Array.isArray(arr) && arr.length > 0),
+    [filters]
+  );
+
+  // Filtered by selected tab + multi-select filters
   const displayedArrivals = useMemo(() => {
-    return sortedArrivals.filter((arrival) => {
-      const isCompleted = isArrivalCompleted(arrival);
-      if (statusFilter === 'PENDING') return !isCompleted;
-      if (statusFilter === 'COMPLETED') return isCompleted;
-      return true; // 'ALL'
-    }).filter((arrival) => {
-      if (categoryFilter === 'ALL') return true;
-      return arrival.category === categoryFilter;
-    });
-  }, [sortedArrivals, statusFilter, categoryFilter]);
+    return scopedArrivals.filter((arrival) =>
+      Object.entries(filters).every(([key, selected]) => {
+        if (!Array.isArray(selected) || selected.length === 0) return true;
+        return selected.includes(String(arrival[key] ?? ''));
+      })
+    );
+  }, [scopedArrivals, filters]);
+
+  useEffect(() => {
+    setVisibleCount(PER_PAGE);
+  }, [statusFilter, categoryFilter, subtypeFilter, filters]);
+
+  const hasMoreServerPending = typeof pendingQ.data?.total === 'number'
+    ? loadedPending.length < pendingQ.data.total
+    : Boolean(pendingQ.data?.has_more);
+  const hasMoreServerCompleted = typeof completedQ.data?.total === 'number'
+    ? loadedCompleted.length < completedQ.data.total
+    : Boolean(completedQ.data?.has_more);
+  const hasMoreServer = hasMoreServerPending || hasMoreServerCompleted;
+  const hasMoreLocal = visibleCount < displayedArrivals.length;
+  const hasMore = hasMoreServer || hasMoreLocal;
+
+  const pagedArrivals = useMemo(
+    () => displayedArrivals.slice(0, visibleCount),
+    [displayedArrivals, visibleCount]
+  );
+
+  useEffect(() => {
+    if (!hasMore || isFetchingMore) return;
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          if (hasMoreLocal) {
+            setVisibleCount((c) => c + PER_PAGE);
+          } else if (hasMoreServer) {
+            setPage((p) => p + 1);
+            setVisibleCount((c) => c + PER_PAGE);
+          }
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, hasMoreLocal, hasMoreServer, isFetchingMore, loadedPending.length, loadedCompleted.length, visibleCount]);
 
   if (selectedArrival) {
     return (
@@ -180,6 +338,21 @@ export function ArrivalsScreen({ showToast }) {
                 {completedCount}
               </span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setStatusFilter('DELETED')}
+              className={`px-3 py-1.5 rounded-xl font-black text-xs transition-all flex items-center gap-1.5 ${statusFilter === 'DELETED'
+                ? 'bg-rose-600 text-white shadow-xs'
+                : 'text-slate-500 hover:text-slate-800'
+                }`}
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Deleted
+              <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${statusFilter === 'DELETED' ? 'bg-rose-700 text-white' : 'bg-rose-100 text-rose-800'
+                }`}>
+                {deletedCount}
+              </span>
+            </button>
           </div>
 
           <button
@@ -192,14 +365,14 @@ export function ArrivalsScreen({ showToast }) {
         </div>
       </div>
 
-      {/* Category Filter Pills */}
+      {/* Category & Subtype Filter Pills */}
       <div className="flex flex-wrap gap-2">
         {['ALL', 'LEATHER', 'LINING', 'ACCESSORY'].map((cat) => (
           <button
             key={cat}
             type="button"
-            onClick={() => setCategoryFilter(cat)}
-            className={`h-9 px-4 rounded-full font-black text-xs uppercase transition-all ${
+            onClick={() => { setCategoryFilter(cat); setSubtypeFilter(''); setFilters(EMPTY_FILTERS); }}
+            className={`h-9 px-4 rounded-full font-black text-xs uppercase transition-all cursor-pointer ${
               categoryFilter === cat ? 'text-white shadow-sm' : 'text-slate-500 bg-white border'
             }`}
             style={categoryFilter === cat ? { background: '#c8834a' } : { borderColor: 'rgba(200,131,74,0.2)' }}
@@ -207,7 +380,69 @@ export function ArrivalsScreen({ showToast }) {
             {cat === 'ALL' ? 'All Categories' : cat}
           </button>
         ))}
+        {(CATEGORY_SUBTYPES[categoryFilter] || []).map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => { setSubtypeFilter(subtypeFilter === s ? '' : s); setFilters(EMPTY_FILTERS); }}
+            className={`h-9 px-3 rounded-full font-bold text-[11px] transition-all cursor-pointer ${
+              subtypeFilter === s ? 'text-white shadow-sm' : 'text-slate-500 bg-slate-50 border border-slate-200/70'
+            }`}
+            style={subtypeFilter === s ? { background: '#a86022' } : {}}
+          >
+            {s}
+          </button>
+        ))}
       </div>
+
+      {/* Multi-Select Filter Bar (matching Lot Directory) */}
+      {filterFields.length > 0 && (
+        <div className="space-y-2 bg-slate-50 p-3 rounded-2xl border" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
+          <div className="flex flex-wrap gap-2 items-center">
+            <Search className="w-4 h-4 text-slate-400 shrink-0 ml-1" />
+            {filterFields.map((f) => (
+              <MultiSelectFilterCombobox
+                key={f}
+                placeholder={`Filter ${f === 'thickness' ? 'Thickness' : f === 'size' ? 'Size' : f[0].toUpperCase() + f.slice(1)}…`}
+                values={filters[f] || []}
+                onChange={(vals) => setFilters((p) => ({ ...p, [f]: vals }))}
+                options={getFilterOptions(f)}
+                className="bg-white"
+              />
+            ))}
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => setFilters(EMPTY_FILTERS)}
+                className="h-9 px-3 rounded-xl font-black text-xs uppercase text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 transition-all cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          {hasActiveFilters && (
+            <div className="flex flex-wrap gap-1.5 pl-6">
+              {Object.entries(filters).flatMap(([key, vals]) =>
+                (vals || []).map((val) => (
+                  <span
+                    key={`${key}-${val}`}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-[#fff3e8] text-[#a86022] border border-[#c8834a]/30"
+                  >
+                    <span className="uppercase opacity-60">{key}:</span> {val}
+                    <button
+                      type="button"
+                      onClick={() => setFilters((p) => ({ ...p, [key]: p[key].filter((v) => v !== val) }))}
+                      className="hover:text-rose-600 cursor-pointer ml-0.5"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* List of Arrival Cards */}
       {isLoading ? (
@@ -223,12 +458,16 @@ export function ArrivalsScreen({ showToast }) {
               ? 'No Pending Arrivals Found'
               : statusFilter === 'COMPLETED'
                 ? 'No Completed Arrivals Found'
-                : 'No Material Arrivals Found'}
+                : statusFilter === 'DELETED'
+                  ? 'No Deleted Arrivals Found'
+                  : 'No Material Arrivals Found'}
           </h3>
           <p className="text-xs text-slate-400 font-medium max-w-md mx-auto">
             {statusFilter === 'PENDING'
               ? 'All incoming arrivals have been inspected and completed.'
-              : 'Create a new material arrival from the "Add Material" tab to begin receiving sheets.'}
+              : statusFilter === 'DELETED'
+                ? 'Retired or deleted lot arrivals will appear here.'
+                : 'Create a new material arrival from the "Add Material" tab to begin receiving sheets.'}
           </p>
         </div>
       ) : (
@@ -249,8 +488,9 @@ export function ArrivalsScreen({ showToast }) {
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'rgba(200,131,74,0.08)' }}>
-              {displayedArrivals.map((arrival) => {
+              {pagedArrivals.map((arrival) => {
                 const receiptId = arrival.receipt_id || arrival.id;
+                const isDeleted = isArrivalDeleted(arrival);
                 const isCompleted = isArrivalCompleted(arrival);
                 const isLeather = arrival.category === 'LEATHER' || !arrival.category;
                 const sheetCount = arrival.declared_sheet_count ?? arrival.sheet_count;
@@ -273,15 +513,17 @@ export function ArrivalsScreen({ showToast }) {
                     <td className="p-3.5">
                       <span
                         className="text-[10px] font-black px-2 py-0.5 rounded-md uppercase border"
-                        style={isCompleted
-                          ? { background: '#faf6f0', borderColor: 'rgba(200,131,74,0.25)', color: '#2d1f0e' }
-                          : { background: '#ffffff', borderColor: '#c8834a', color: '#a86022' }}
+                        style={isDeleted
+                          ? { background: '#fff1f2', borderColor: '#fecdd3', color: '#be123c' }
+                          : isCompleted
+                            ? { background: '#faf6f0', borderColor: 'rgba(200,131,74,0.25)', color: '#2d1f0e' }
+                            : { background: '#ffffff', borderColor: '#c8834a', color: '#a86022' }}
                       >
-                        {isCompleted ? 'Completed' : (arrival.status || 'Pending')}
+                        {isDeleted ? 'Deleted' : isCompleted ? 'Completed' : (arrival.status || 'Pending')}
                       </span>
                     </td>
                     <td className="p-3.5 text-right font-black whitespace-nowrap" style={{ color: '#c8834a' }}>
-                      {isCompleted ? 'View Sheets' : 'Enter Sheets'}
+                      {isDeleted || isCompleted ? 'View Sheets' : 'Enter Sheets'}
                     </td>
                     <td className="p-3.5 text-right"><ChevronRight className="w-4 h-4 text-slate-300 inline" /></td>
                   </tr>
@@ -289,6 +531,14 @@ export function ArrivalsScreen({ showToast }) {
               })}
             </tbody>
           </table>
+          <div ref={loadMoreRef} className="px-4 py-3 border-t flex items-center justify-between text-xs font-semibold text-slate-400" style={{ borderColor: 'rgba(200,131,74,0.12)' }}>
+            <span>
+              Showing {pagedArrivals.length} of {displayedArrivals.length} arrivals
+            </span>
+            {isFetchingMore ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#c8834a]" />
+            ) : null}
+          </div>
         </div>
       )}
     </div>
@@ -333,14 +583,22 @@ function ArrivalInspectionDetail({ arrival, onBack, showToast }) {
       }));
     return [...saved, ...localSheets].map((s, idx) => ({ ...s, sheetNo: idx + 1 }));
   }, [savedSheetsRaw, localSheets, arrival.arrived_at]);
-  // The sheets added on this arrival (approved sheets): IN_STOCK saved sheets plus unsaved local ones —
-  // ALLOCATED / CONSUMED are hidden. Numbered from 1 within this list.
+  // The sheets added on this arrival: CONSUMED (or IN_STOCK) saved sheets plus unsaved local ones
   const listedSheets = useMemo(
     () => sheets
-      .filter((s) => !s.saved || s.status === 'IN_STOCK')
+      .filter((s) => !s.saved || ['CONSUMED', 'IN_STOCK'].includes(String(s.status || '').toUpperCase()) || !s.status)
       .map((s, idx) => ({ ...s, sheetNo: idx + 1 })),
     [sheets]
   );
+  const [sheetStatusFilter, setSheetStatusFilter] = useState('ALL'); // 'ALL' | 'IN_STOCK' | 'CONSUMED'
+
+  const displayedSheets = useMemo(() => {
+    if (sheetStatusFilter === 'ALL') return listedSheets;
+    return listedSheets.filter((s) => {
+      const st = String(s.status || (s.saved ? 'IN_STOCK' : '')).toUpperCase();
+      return st === sheetStatusFilter;
+    });
+  }, [listedSheets, sheetStatusFilter]);
   const [currentSheetDcm, setCurrentSheetDcm] = useState('');
   // Total Sheets is fixed at the count entered in Add Stock — adding sheets never changes it
   // The arrival response carries it as declared_sheet_count
@@ -752,25 +1010,67 @@ function ArrivalInspectionDetail({ arrival, onBack, showToast }) {
 
         {/* Grid: Left = Sheet list | Right = Clean Summary Box */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start pt-2">
-          <div className="md:col-span-7 bg-white rounded-2xl border p-3 shadow-xs space-y-2 max-h-[240px] overflow-y-auto" style={{ borderColor: 'rgba(200,131,74,0.18)' }}>
-            {listedSheets.length === 0 ? (
+          <div className="md:col-span-7 bg-white rounded-2xl border p-3 shadow-xs space-y-2 max-h-[280px] overflow-y-auto" style={{ borderColor: 'rgba(200,131,74,0.18)' }}>
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+              <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">
+                Sheets ({listedSheets.length})
+              </span>
+              <div className="flex items-center gap-1">
+                {[
+                  { key: 'ALL', label: 'All' },
+                  { key: 'IN_STOCK', label: 'In Stock' },
+                  { key: 'CONSUMED', label: 'Consumed' },
+                ].map(({ key, label }) => {
+                  const count = key === 'ALL'
+                    ? listedSheets.length
+                    : listedSheets.filter((s) => String(s.status || (s.saved ? 'IN_STOCK' : '')).toUpperCase() === key).length;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setSheetStatusFilter(key)}
+                      className={`text-[10px] font-black px-2 py-0.5 rounded-md transition-all ${
+                        sheetStatusFilter === key
+                          ? 'bg-amber-700 text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {label} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {displayedSheets.length === 0 ? (
               <div className="py-7 text-center text-xs font-bold text-slate-400">
-                No sheets entered yet. Enter DCM above and click <span className="text-amber-800 font-black">+ Add</span>.
+                {sheetStatusFilter === 'ALL'
+                  ? <>No sheets entered yet. Enter DCM above and click <span className="text-amber-800 font-black">+ Add</span>.</>
+                  : `No ${sheetStatusFilter === 'IN_STOCK' ? 'in-stock' : 'consumed'} sheets found.`}
               </div>
             ) : (
-              listedSheets.map((sheet) => (
+              displayedSheets.map((sheet) => (
                 <div
                   key={sheet.id || sheet.barcode}
                   className="flex items-center justify-between px-3 py-2.5 rounded-xl border bg-slate-50/50 hover:bg-amber-50/40 transition-all text-xs"
                   style={{ borderColor: 'rgba(200,131,74,0.12)' }}
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="font-black text-slate-700 w-16">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-black text-slate-700 w-16 shrink-0">
                       Sheet {sheet.sheetNo}
                     </span>
-                    <span className="font-mono text-[10px] font-bold text-slate-400 bg-white px-2 py-0.5 rounded border border-slate-200">
+                    <span className="font-mono text-[10px] font-bold text-slate-400 bg-white px-2 py-0.5 rounded border border-slate-200 shrink-0">
                       {sheet.barcode}
                     </span>
+                    {sheet.saved && (
+                      <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-md border shrink-0 ${
+                        String(sheet.status || '').toUpperCase() === 'CONSUMED'
+                          ? 'bg-amber-100 text-amber-800 border-amber-300'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      }`}>
+                        {String(sheet.status || '').toUpperCase() === 'CONSUMED' ? 'CONSUMED' : 'IN STOCK'}
+                      </span>
+                    )}
                   </div>
 
                   {editingSheetId === sheet.id ? (
@@ -905,7 +1205,7 @@ function ArrivalInspectionDetail({ arrival, onBack, showToast }) {
         <div className="pt-2">
           <div className="flex items-center justify-between text-xs font-black mb-1.5">
             <span className={isMatching ? 'text-emerald-700 flex items-center gap-1' : 'text-slate-600'}>
-              {`${listedSheets.length} in-stock sheets (${totalSheetsDcm} / ${targetDcm || 0} DCM)`}
+              {`${listedSheets.length} sheets (${totalSheetsDcm} / ${targetDcm || 0} DCM)`}
             </span>
             <span className="font-bold text-slate-500 text-[11px]">{progressPercent}%</span>
           </div>

@@ -19,7 +19,7 @@ export const materialApiSlice = apiSlice.injectEndpoints({
             query: (params = {}) => {
                 const qs = new URLSearchParams();
                 for (const [key, value] of Object.entries(params)) {
-                    if (value) qs.append(key, value);
+                    if (value !== undefined && value !== null && value !== '') qs.append(key, value);
                 }
                 return `/api/v1/materials/lots?${qs.toString()}`;
             },

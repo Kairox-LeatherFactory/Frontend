@@ -76,9 +76,8 @@ function AttendanceInner() {
   const activeTab = useSelector(state => state.attendance.activeTab) || defaultTab;
  const dispatch = useDispatch();
     // --- RTK QUERY HOOKS ---
-  const shouldFetchEmployees = activeTab === 'proxy' || activeTab === 'admin' || activeTab === 'employees';
+  const shouldFetchEmployees = activeTab === 'admin';
   const { data: employeesData } = useGetEmployeesQuery(undefined, { skip: !shouldFetchEmployees });
-console.log(employeesData,"employeesData",shouldFetchEmployees)
   useEffect(() => {
     if (employeesData) {
       dispatch(setWorkers(employeesData));

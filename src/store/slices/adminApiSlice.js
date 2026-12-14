@@ -1,4 +1,4 @@
-import { apiSlice } from './apiSlice';
+import { apiSlice, fetchAllEmployees } from './apiSlice';
 
 export const adminApiSlice = apiSlice.injectEndpoints({
   endpoints: (builder) => ({
@@ -10,10 +10,34 @@ export const adminApiSlice = apiSlice.injectEndpoints({
       },
       providesTags: ['Users'],
     }),
+    getUsersPage: builder.query({
+      query: ({ limit = 10, offset = 0 } = {}) => {
+        const qs = new URLSearchParams();
+        qs.set('limit', String(limit));
+        qs.set('offset', String(offset));
+        return `/api/v1/users?${qs.toString()}`;
+      },
+      transformResponse: (res, _meta, arg) => {
+        if (Array.isArray(res)) {
+          return { items: res, total: res.length, has_more: false };
+        }
+        const items = res?.items || res?.users || res?.data || [];
+        const total = typeof res?.total === 'number' ? res.total : items.length;
+        const limit = arg?.limit ?? 10;
+        const hasMore =
+          typeof res?.has_more === 'boolean'
+            ? res.has_more
+            : (typeof res?.total === 'number' ? items.length < res.total : items.length >= limit);
+        return {
+          items,
+          total,
+          has_more: hasMore,
+        };
+      },
+      providesTags: ['Users'],
+    }),
     getEmployees: builder.query({
-      query: () => '/api/v1/employees',
-      // Backend wraps the list as { items: [...] } — always hand back a plain array
-      transformResponse: (res) => (Array.isArray(res) ? res : res?.items || []),
+      queryFn: (_arg, _queryApi, _extraOptions, fetchWithBQ) => fetchAllEmployees(fetchWithBQ),
       providesTags: ['Employees'],
     }),
     getEmployee: builder.query({
@@ -65,6 +89,7 @@ export const adminApiSlice = apiSlice.injectEndpoints({
 
 export const {
   useGetUsersQuery,
+  useGetUsersPageQuery,
   useGetEmployeesQuery,
   useLazyGetEmployeesQuery,
   useGetEmployeeQuery,

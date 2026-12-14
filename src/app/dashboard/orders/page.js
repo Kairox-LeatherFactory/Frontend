@@ -1,16 +1,18 @@
 'use client';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/context/AuthContext';
-import { Building2, Plus, X, Loader2, Search, CheckCircle2, XCircle, PackagePlus } from 'lucide-react';
+import { Building2, Plus, X, Loader2, Search, CheckCircle2, XCircle, PackagePlus, Trash2, AlertTriangle } from 'lucide-react';
 import SpotlightCard from '@/components/SpotlightCard';
 import AnimatedModal from '@/components/AnimatedModal';
 import { staggerContainer, fadeUpItem } from '@/lib/motionVariants';
 import { createPortal } from 'react-dom';
 import {
   useGetClientsQuery,
+  useGetClientsPageQuery,
   useCreateClientMutation,
   useUpdateClientMutation,
+  useDeleteClientMutation,
   useGetClientOrdersQuery,
   useAddClientOrderMutation,
 } from '@/store/slices/clientApiSlice';
@@ -67,6 +69,7 @@ export default function OrdersTreeBrowser() {
   const { data: clientsData = [], isLoading: apiLoading } = useGetClientsQuery();
   const [createClient] = useCreateClientMutation();
   const [updateClient] = useUpdateClientMutation();
+  const [deleteClient, { isLoading: isDeletingClient }] = useDeleteClientMutation();
   const [addClientOrder, { isLoading: isAddingOrder }] = useAddClientOrderMutation();
   const { user } = useAuth();
   
@@ -107,6 +110,10 @@ export default function OrdersTreeBrowser() {
   const [newOrderNumber, setNewOrderNumber] = useState('');
   const [addOrderError, setAddOrderError] = useState('');
   const [addOrderNumberError, setAddOrderNumberError] = useState('');
+
+  // Modal states — Delete Client
+  const [deleteClientTarget, setDeleteClientTarget] = useState(null);
+  const [deleteClientError, setDeleteClientError] = useState('');
 
   const setField = (key, value) => setClientForm((f) => ({ ...f, [key]: value }));
   const canCreate = clientForm.name.trim() && clientForm.country.trim() && clientForm.order_number.trim();
@@ -192,20 +199,121 @@ export default function OrdersTreeBrowser() {
       }
     }
   };
+
+  const closeDeleteClientModal = () => {
+    if (isDeletingClient) return;
+    setDeleteClientTarget(null);
+    setDeleteClientError('');
+  };
+
+  const handleDeleteClientSubmit = async () => {
+    if (!deleteClientTarget?.id) return;
+    setDeleteClientError('');
+
+    try {
+      await deleteClient(deleteClientTarget.id).unwrap();
+      const clientName = deleteClientTarget.name;
+      closeDeleteClientModal();
+      setSuccessMsg(`Client "${clientName}" deleted successfully!`);
+    } catch (err) {
+      if (err?.status === 409) {
+        setDeleteClientError(
+          `Cannot delete "${deleteClientTarget.name}" because orders exist for this client. Please deactivate instead.`
+        );
+      } else {
+        setDeleteClientError(apiErrText(err, 'Failed to delete client.'));
+      }
+    }
+  };
   
   const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const PER_PAGE = 9;
+  const [loadedClients, setLoadedClients] = useState([]);
+  const [visibleCount, setVisibleCount] = useState(PER_PAGE);
+  const loadMoreRef = useRef(null);
+  const isSearchingClients = searchQuery.trim().length > 0;
+
+  const { data: clientsPageData, isFetching: clientsPageFetching } = useGetClientsPageQuery(
+    { includeInactive: true, limit: PER_PAGE, offset: (page - 1) * PER_PAGE },
+    { skip: isSearchingClients }
+  );
+  const { data: allClientsData = [], isFetching: allClientsFetching } = useGetClientsQuery(undefined, {
+    skip: !isSearchingClients,
+  });
+
+  useEffect(() => {
+    const items = clientsPageData?.items;
+    if (!Array.isArray(items)) return;
+    const mapped = items.map(c => ({ id: c.id, key: c.name, name: c.name, country: c.country || '—', code: c.code, order_id: c.order_id, is_active: c.is_active !== false }));
+    setLoadedClients((prev) => {
+      if (page === 1) return mapped;
+      const seen = new Set(prev.map((c) => c.id));
+      const next = [...prev];
+      for (const c of mapped) {
+        if (!seen.has(c.id)) {
+          seen.add(c.id);
+          next.push(c);
+        }
+      }
+      return next;
+    });
+  }, [clientsPageData, page]);
+
+  const activeClientsSource = useMemo(() => {
+    if (isSearchingClients) {
+      const list = Array.isArray(allClientsData) && allClientsData.length > 0 ? allClientsData : clientsList;
+      return list.map(c => ({ id: c.id, key: c.name, name: c.name, country: c.country || '—', code: c.code, order_id: c.order_id, is_active: c.is_active !== false }));
+    }
+    return loadedClients.length > 0 ? loadedClients : clients;
+  }, [isSearchingClients, allClientsData, clientsList, loadedClients, clients]);
 
   // Filter Logic: Search by Client Name, Company Code, or Country
   const filteredClients = useMemo(() => {
-    if (!searchQuery.trim()) return clients;
+    if (!searchQuery.trim()) return activeClientsSource;
     const term = searchQuery.toLowerCase().trim();
-    return clients.filter(client =>
+    return activeClientsSource.filter(client =>
       (client.name && client.name.toLowerCase().includes(term)) || 
       (client.key && client.key.toLowerCase().includes(term)) ||
       (client.code && client.code.toLowerCase().includes(term)) ||
       (client.country && client.country.toLowerCase().includes(term))
     );
-  }, [clients, searchQuery]);
+  }, [activeClientsSource, searchQuery]);
+
+  useEffect(() => {
+    setVisibleCount(PER_PAGE);
+  }, [searchQuery]);
+
+  const totalClientsCount = isSearchingClients ? filteredClients.length : (clientsPageData?.total ?? activeClientsSource.length);
+  const hasMoreServer = !isSearchingClients && totalClientsCount > 0 && loadedClients.length < totalClientsCount && (clientsPageData?.has_more !== false);
+  const hasMoreLocal = visibleCount < filteredClients.length;
+  const hasMore = hasMoreServer || hasMoreLocal;
+
+  const pagedClients = useMemo(
+    () => filteredClients.slice(0, visibleCount),
+    [filteredClients, visibleCount]
+  );
+
+  useEffect(() => {
+    if (!hasMore || clientsPageFetching) return;
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          if (hasMoreLocal) {
+            setVisibleCount((c) => c + PER_PAGE);
+          } else if (hasMoreServer) {
+            setPage((p) => p + 1);
+            setVisibleCount((c) => c + PER_PAGE);
+          }
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, hasMoreLocal, hasMoreServer, clientsPageFetching, loadedClients.length, visibleCount]);
 
   return (
     <motion.div className="space-y-8 relative" variants={staggerContainer} initial="hidden" animate="show">
@@ -323,9 +431,9 @@ export default function OrdersTreeBrowser() {
             </div>
           </div>
 
-          <motion.div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" variants={staggerContainer}>
-            {filteredClients.length > 0 ? (
-              filteredClients.map((client, index) => {
+          <motion.div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" variants={staggerContainer} initial="hidden" animate="show">
+            {pagedClients.length > 0 ? (
+              pagedClients.map((client, index) => {
                 return (
                   <SpotlightCard
                     key={`${client.id}-${index}`}
@@ -384,21 +492,35 @@ export default function OrdersTreeBrowser() {
                           <div className="flex justify-between items-center mb-1.5">
                             <span className="text-[9px] font-bold block uppercase tracking-wider" style={{ color: '#9a7a5a' }}>Order Number</span>
                             {user === 'direct_manager' && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setAddOrderClient(client);
-                                  setNewOrderNumber('');
-                                  setAddOrderError('');
-                                  setAddOrderNumberError('');
-                                }}
-                                className="text-[10px] font-black flex items-center gap-1 transition-all active:scale-95 cursor-pointer px-2 py-0.5 rounded-md hover:bg-[#faf6f0]"
-                                style={{ color: '#c8834a', border: '1px solid rgba(200,131,74,0.3)' }}
-                                title={`Add a new order for ${client.name}`}
-                              >
-                                <Plus className="w-3 h-3" /> Add Order
-                              </button>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setAddOrderClient(client);
+                                    setNewOrderNumber('');
+                                    setAddOrderError('');
+                                    setAddOrderNumberError('');
+                                  }}
+                                  className="text-[10px] font-black flex items-center gap-1 transition-all active:scale-95 cursor-pointer px-2 py-0.5 rounded-md hover:bg-[#faf6f0]"
+                                  style={{ color: '#c8834a', border: '1px solid rgba(200,131,74,0.3)' }}
+                                  title={`Add a new order for ${client.name}`}
+                                >
+                                  <Plus className="w-3 h-3" /> Add Order
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setDeleteClientTarget(client);
+                                    setDeleteClientError('');
+                                  }}
+                                  className="text-[10px] font-black flex items-center gap-1 transition-all active:scale-95 cursor-pointer px-2 py-0.5 rounded-md bg-rose-50/50 hover:bg-rose-100 text-rose-600 border border-rose-200"
+                                  title={`Delete ${client.name}`}
+                                >
+                                  <Trash2 className="w-3 h-3 text-rose-500" /> Delete
+                                </button>
+                              </div>
                             )}
                           </div>
                           <ClientOrderNumbers clientId={client.id} />
@@ -414,6 +536,14 @@ export default function OrdersTreeBrowser() {
               </div>
             )}
           </motion.div>
+          <div ref={loadMoreRef} className="pt-4 border-t flex items-center justify-between text-xs font-semibold text-slate-400" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
+            <span>
+              Showing {pagedClients.length} of {totalClientsCount} clients
+            </span>
+            {(clientsPageFetching || (isSearchingClients && allClientsFetching)) ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#c8834a]" />
+            ) : null}
+          </div>
         </SpotlightCard>
       )}
 
@@ -674,6 +804,92 @@ export default function OrdersTreeBrowser() {
             </button>
           </div>
         </form>
+      </AnimatedModal>
+
+      {/* ─── DELETE CLIENT CONFIRMATION MODAL ─── */}
+      <AnimatedModal
+        isOpen={!!deleteClientTarget}
+        onClose={closeDeleteClientModal}
+        zIndex={999999}
+        panelClassName="space-y-4"
+        panelStyle={{
+          backgroundColor: '#ffffff',
+          borderRadius: '20px',
+          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
+          border: '1px solid #e2e8f0',
+          width: '100%',
+          maxWidth: '460px',
+          padding: '24px',
+          pointerEvents: 'auto'
+        }}
+      >
+        <div className="flex justify-between items-center pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-500 shrink-0">
+              <Trash2 className="w-4 h-4" />
+            </div>
+            <h3 className="text-base font-black text-slate-900 leading-tight">
+              Delete Client
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={closeDeleteClientModal}
+            disabled={isDeletingClient}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {deleteClientError ? (
+          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              {deleteClientError}
+            </p>
+          </div>
+        ) : (
+          <div className="py-2 space-y-1">
+            <p className="text-sm text-slate-700 leading-relaxed font-semibold">
+              Are you sure you want to delete <strong className="text-slate-950 uppercase font-black">{deleteClientTarget?.name}</strong>?
+            </p>
+            <p className="text-xs text-slate-400 font-medium">
+              This action cannot be undone.
+            </p>
+          </div>
+        )}
+
+        <div className="flex gap-3 pt-3 border-t border-slate-100 relative z-30">
+          <button
+            type="button"
+            onClick={closeDeleteClientModal}
+            disabled={isDeletingClient}
+            className="flex-1 py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs rounded-xl transition-all cursor-pointer text-center disabled:opacity-50 pointer-events-auto"
+          >
+            Cancel
+          </button>
+          {!deleteClientError && (
+            <button
+              type="button"
+              onClick={handleDeleteClientSubmit}
+              disabled={isDeletingClient}
+              className="flex-1 py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs rounded-xl transition-all cursor-pointer text-center shadow-md active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2 pointer-events-auto"
+            >
+              {isDeletingClient ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Deleting...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="w-4 h-4" />
+                  Delete
+                </>
+              )}
+            </button>
+          )}
+        </div>
       </AnimatedModal>
 
     </motion.div>

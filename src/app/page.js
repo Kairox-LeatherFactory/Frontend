@@ -332,8 +332,17 @@ const [loginApi]=useLoginMutation();
                     <motion.div
                       key={panel.role}
                       layoutId={`panel-bg-${panel.role}`}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={panel.title.replace('\n', ' ')}
                       onClick={() => handlePanelClick(panel)}
-                      className="relative w-[60px] md:w-[120px] h-[300px] md:h-[450px] cursor-pointer overflow-hidden grayscale hover:grayscale-0 transition-all duration-500 border border-white/10 hover:border-white/30"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handlePanelClick(panel);
+                        }
+                      }}
+                      className="relative w-[60px] md:w-[120px] h-[300px] md:h-[450px] cursor-pointer overflow-hidden grayscale hover:grayscale-0 transition-all duration-500 border border-white/10 hover:border-white/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c8834a]"
                     >
                       <motion.div
                         className="absolute inset-0 bg-cover bg-center"
@@ -354,8 +363,17 @@ const [loginApi]=useLoginMutation();
                 <motion.div
                   key={activePanel.role}
                   layoutId={`panel-bg-${activePanel.role}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Sign in to ${activePanel.title.replace('\n', ' ')}`}
                   onClick={() => setShowLogin(true)}
-                  className="group absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[90vw] md:w-[80vw] max-w-[1000px] h-[60vh] md:h-[70vh] z-30 overflow-hidden shadow-2xl border border-white/10 cursor-pointer bg-black"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setShowLogin(true);
+                    }
+                  }}
+                  className="group absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[90vw] md:w-[80vw] max-w-[1000px] h-[60vh] md:h-[70vh] z-30 overflow-hidden shadow-2xl border border-white/10 cursor-pointer bg-black focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c8834a]"
                 >
                   <div
                     className="absolute inset-0 bg-cover bg-center transition-transform duration-1000 group-hover:scale-105"

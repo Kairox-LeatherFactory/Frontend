@@ -21,23 +21,35 @@ export default function ProcurementOverview() {
 
   // Fetch procurement overview data
   useEffect(() => {
+    if (!token) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
     (async () => {
       setLoading(true);
       try {
-        const [sub, b, n, t, po] = await Promise.all([
-          apiGetSubmission(token, null),
-          apiGetOrderBreakdown(token, null),
+        const [nRes, tRes, poRes] = await Promise.allSettled([
           apiGetNotifications(token),
           apiGetProductionTracking(token),
           apiGetPOs(token)
         ]);
-        setData({ sub, b, n, t, po });
+        if (!cancelled) {
+          setData({
+            sub: null,
+            b: null,
+            n: nRes.status === 'fulfilled' ? nRes.value : null,
+            t: tRes.status === 'fulfilled' ? tRes.value : null,
+            po: poRes.status === 'fulfilled' ? poRes.value : null,
+          });
+        }
       } catch (e) {
         console.error(e);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
+    return () => { cancelled = true; };
   }, [token]);
 
   if (loading) {

@@ -1,5 +1,6 @@
 'use client';
-import { Package } from 'lucide-react';
+import { useState, useMemo, useEffect, useRef } from 'react';
+import { Package, Search } from 'lucide-react';
 import { getPieces } from '../../_lib/helpers';
 
 /**
@@ -23,9 +24,56 @@ export default function StyleLevelCard({
   selectedPieceCode,
   onSelectPiece,
 }) {
+  const [search, setSearch] = useState('');
+  const PER_PAGE = 10;
+  const [visibleCount, setVisibleCount] = useState(PER_PAGE);
+  const loadMoreRef = useRef(null);
+  const scrollContainerRef = useRef(null);
+
+  const piecesList = useMemo(() => (style ? getPieces(sDetail) : []), [style, sDetail]);
+  const styleKey = style?.style_id || style?.id || style?.style_name;
+
+  const filteredPieces = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return piecesList;
+    return piecesList.filter((p) => {
+      const code = String(p.bundle_id || p.piece_code || '').toLowerCase();
+      const col = String(p.colour || p.color || '').toLowerCase();
+      const sz = String(p.size || '').toLowerCase();
+      const st = String(p.current_stage || '').toLowerCase();
+      const seq = `#${p.seq || 1}`;
+      return code.includes(q) || col.includes(q) || sz.includes(q) || st.includes(q) || seq.includes(q);
+    });
+  }, [piecesList, search]);
+
+  useEffect(() => {
+    setVisibleCount(PER_PAGE);
+  }, [search, styleKey]);
+
+  const hasMore = visibleCount < filteredPieces.length;
+  const pagedPieces = useMemo(
+    () => filteredPieces.slice(0, visibleCount),
+    [filteredPieces, visibleCount]
+  );
+
+  useEffect(() => {
+    if (!hasMore) return;
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((c) => c + PER_PAGE);
+        }
+      },
+      { root: scrollContainerRef.current, rootMargin: '80px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, visibleCount]);
+
   if (!style) return null;
 
-  const piecesList = getPieces(sDetail);
   const totalPieces = piecesList.length || style.piece_count || style.pieces?.length || 0;
   const completedCount = piecesList.filter(
     (p) => p.current_stage === 'FINAL_FINISH' || p.status === 'Completed'
@@ -102,21 +150,34 @@ export default function StyleLevelCard({
         </div>
 
         {/* Pieces Traveler Selection List */}
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-black uppercase tracking-wider text-slate-500">
-            Tracked Pieces &amp; Travelers
-          </span>
-          <span className="text-[11px] font-bold text-slate-400">
-            {piecesList.length} pieces loaded
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-black uppercase tracking-wider text-slate-500">
+              Tracked Pieces &amp; Travelers
+            </span>
+            <span className="text-[11px] font-bold text-slate-400">
+              ({filteredPieces.length} of {piecesList.length} pieces)
+            </span>
+          </div>
+          <div className="relative w-full sm:w-56">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search piece, colour, size…"
+              className="w-full h-8 pl-8 pr-3 rounded-lg border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 focus:outline-none focus:border-[#c8834a] focus:bg-white"
+            />
+          </div>
         </div>
 
         <div
-          className={`border border-slate-200 rounded-xl overflow-hidden transition-all duration-300 max-h-80 overflow-y-auto ${
-            selectedPieceCode ? 'opacity-50 h-32' : ''
+          ref={scrollContainerRef}
+          className={`border border-slate-200 rounded-xl overflow-y-auto transition-all duration-300 ${
+            selectedPieceCode ? 'opacity-50 max-h-32' : 'max-h-80'
           }`}
         >
-          {piecesList.map((p) => {
+          {pagedPieces.map((p) => {
             const pieceCode = p.bundle_id || p.piece_code;
             const isSelected = selectedPieceCode === pieceCode;
 
@@ -144,12 +205,22 @@ export default function StyleLevelCard({
             );
           })}
 
-          {piecesList.length === 0 && (
+          {filteredPieces.length === 0 && (
             <div className="p-8 text-center text-slate-400 italic text-sm">
-              Loading or no pieces logged for this style yet.
+              {piecesList.length === 0
+                ? 'Loading or no pieces logged for this style yet.'
+                : 'No pieces match this search.'}
             </div>
           )}
+          <div ref={loadMoreRef} className="h-2" />
         </div>
+        {filteredPieces.length > 0 && (
+          <div className="mt-2.5 flex items-center justify-between text-xs font-semibold text-slate-400">
+            <span>
+              Showing {pagedPieces.length} of {filteredPieces.length} pieces
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

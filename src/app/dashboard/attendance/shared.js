@@ -1,6 +1,6 @@
 'use client';
-import { useState, useEffect, useMemo } from 'react';
-import { useGetAttendanceTodayQuery, useUpdateAttendanceMutation } from '@/store/slices/attendanceApiSlice';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { useGetAttendanceTodayQuery, useGetEmployeesQuery, useGetEmployeesPageQuery, useUpdateAttendanceMutation } from '@/store/slices/attendanceApiSlice';
 import {
   CheckCircle2, AlertTriangle, AlertCircle, Activity,
   ChevronLeft, ChevronRight, Lock, Users, Search,
@@ -183,11 +183,11 @@ export function AlertBanner({ type, message, onClose }) {
 export function Paginator({ page, totalPages, setPage, total, perPage }) {
   if (totalPages <= 1) return null;
   return (
-    <div className="flex items-center justify-between pt-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
       <span className="text-xs text-slate-400 font-semibold">
         {(page - 1) * perPage + 1}–{Math.min(page * perPage, total)} of {total}
       </span>
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1}
           className="btn-secondary h-8 w-8 p-0 flex items-center justify-center disabled:opacity-30">
           <ChevronLeft className="w-4 h-4" />
@@ -219,14 +219,89 @@ export function LockedView({ title, description }) {
 
 export function EmployeesListView({ workers = [] }) {
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const PER_PAGE = 10;
+  const [loadedWorkers, setLoadedWorkers] = useState([]);
+  const [visibleCount, setVisibleCount] = useState(PER_PAGE);
+  const loadMoreRef = useRef(null);
+  const isSearching = search.trim().length > 0;
 
-  const workerList = normalizeRosterArray(workers);
-  const filteredWorkers = workerList.filter(w =>
-    w?.name?.toLowerCase().includes(search.toLowerCase()) ||
-    w?.employee_barcode?.toLowerCase().includes(search.toLowerCase()) ||
-    w?.phone?.includes(search)
+  const { data: empPageData, isFetching: empFetching } = useGetEmployeesPageQuery(
+    { limit: PER_PAGE, offset: (page - 1) * PER_PAGE },
+    { skip: isSearching }
+  );
+  const { data: allEmployees = [], isFetching: allEmpFetching } = useGetEmployeesQuery(undefined, {
+    skip: !isSearching,
+  });
+
+  useEffect(() => {
+    const items = empPageData?.items;
+    if (!Array.isArray(items)) return;
+    setLoadedWorkers((prev) => {
+      if (page === 1) return items;
+      const seen = new Set(prev.map((w) => w.id));
+      const next = [...prev];
+      for (const w of items) {
+        if (!seen.has(w.id)) {
+          seen.add(w.id);
+          next.push(w);
+        }
+      }
+      return next;
+    });
+  }, [empPageData, page]);
+
+  const workerList = useMemo(
+    () => (isSearching
+      ? (Array.isArray(allEmployees) ? allEmployees : [])
+      : (loadedWorkers.length > 0 ? loadedWorkers : (empPageData?.items || normalizeRosterArray(workers)))),
+    [isSearching, allEmployees, loadedWorkers, empPageData, workers]
   );
 
+  const filteredWorkers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return workerList;
+    return workerList.filter(w =>
+      w?.name?.toLowerCase().includes(q) ||
+      w?.employee_barcode?.toLowerCase().includes(q) ||
+      String(w?.phone || '').toLowerCase().includes(q)
+    );
+  }, [workerList, search]);
+
+  useEffect(() => {
+    setVisibleCount(PER_PAGE);
+  }, [search]);
+
+  const totalWorkers = isSearching ? filteredWorkers.length : (empPageData?.total ?? workerList.length);
+  const hasMoreServer = !isSearching && totalWorkers > 0 && loadedWorkers.length < totalWorkers && (empPageData?.has_more !== false);
+  const hasMoreLocal = visibleCount < filteredWorkers.length;
+  const hasMore = hasMoreServer || hasMoreLocal;
+
+  const pagedWorkers = useMemo(
+    () => filteredWorkers.slice(0, visibleCount),
+    [filteredWorkers, visibleCount]
+  );
+
+  useEffect(() => {
+    if (!hasMore || empFetching) return;
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          if (hasMoreLocal) {
+            setVisibleCount((c) => c + PER_PAGE);
+          } else if (hasMoreServer) {
+            setPage((p) => p + 1);
+            setVisibleCount((c) => c + PER_PAGE);
+          }
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, hasMoreLocal, hasMoreServer, empFetching, loadedWorkers.length, visibleCount]);
 
   return (
     <div className="space-y-6">
@@ -255,7 +330,7 @@ export function EmployeesListView({ workers = [] }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredWorkers.length > 0 ? filteredWorkers.map(w => (
+              {pagedWorkers.length > 0 ? pagedWorkers.map(w => (
                 <tr key={w.id} className="hover:bg-[#fcfaf8] transition-colors">
                   <td className="p-3 font-mono font-black text-slate-600">{w.employee_barcode || '—'}</td>
                   <td className="p-3 font-black text-[#2d1f0e]">{w.name}</td>
@@ -268,6 +343,14 @@ export function EmployeesListView({ workers = [] }) {
               )}
             </tbody>
           </table>
+        </div>
+        <div ref={loadMoreRef} className="mt-4 pt-3 border-t flex items-center justify-between text-xs font-semibold text-slate-400" style={{ borderColor: 'rgba(200,131,74,0.1)' }}>
+          <span>
+            Showing {pagedWorkers.length} of {totalWorkers} employees
+          </span>
+          {(empFetching || (isSearching && allEmpFetching)) ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#c8834a]" />
+          ) : null}
         </div>
       </SpotlightCard>
     </div>

@@ -363,3 +363,140 @@ export function SelectableFilterCombobox({
     </div>
   );
 }
+
+export function MultiSelectFilterCombobox({
+  values = [],
+  onChange,
+  options = [],
+  placeholder = 'Select…',
+  className = '',
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const ref = useRef(null);
+
+  useEffect(() => {
+    function handleClickOutside(e) {
+      if (ref.current && !ref.current.contains(e.target)) {
+        setOpen(false);
+        setSearch('');
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const q = search.toLowerCase().trim();
+  const filtered = useMemo(() => {
+    if (!q) return options;
+    return options.filter((opt) => {
+      const text = typeof opt === 'string' ? opt : `${opt.label || ''} ${opt.value || ''} ${opt.sub || ''}`;
+      return text.toLowerCase().includes(q);
+    });
+  }, [options, q]);
+
+  const selectedList = Array.isArray(values) ? values : [];
+  const toggleValue = (val) => {
+    if (selectedList.includes(val)) {
+      onChange(selectedList.filter((v) => v !== val));
+    } else {
+      onChange([...selectedList, val]);
+    }
+  };
+
+  const displayLabel = selectedList.length === 0
+    ? placeholder
+    : selectedList.length === 1
+      ? selectedList[0]
+      : `${selectedList.length} selected`;
+
+  return (
+    <div className="relative min-w-[150px] flex-1" ref={ref}>
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setOpen((o) => !o);
+          }
+        }}
+        title={selectedList.join(', ')}
+        className={`w-full h-9 pl-3 pr-2 bg-slate-50 border rounded-lg text-xs font-bold flex items-center justify-between gap-1.5 cursor-pointer select-none transition-colors ${open ? 'border-[#c8834a] bg-white' : ''} ${className}`}
+        style={{ borderColor: open ? '#c8834a' : 'rgba(200,131,74,0.2)' }}
+      >
+        <span className={`truncate ${selectedList.length === 0 ? 'text-slate-400' : 'text-slate-800'}`}>
+          {displayLabel}
+        </span>
+        <div className="flex items-center gap-0.5 shrink-0">
+          {selectedList.length > 0 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChange([]);
+              }}
+              className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-200/50 cursor-pointer"
+              title="Clear"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+          <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${open ? 'rotate-180 text-[#c8834a]' : ''}`} />
+        </div>
+      </div>
+
+      {open && (
+        <div
+          className="absolute left-0 right-0 z-[100] mt-1 rounded-xl border bg-white shadow-xl min-w-[210px] overflow-hidden"
+          style={{ borderColor: 'rgba(200,131,74,0.25)' }}
+        >
+          <div className="p-2 border-b border-slate-100 bg-slate-50/70">
+            <input
+              autoFocus
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Type to filter…"
+              className="w-full h-8 px-2.5 bg-white border rounded-lg text-xs font-bold outline-none focus:border-[#c8834a]"
+              style={{ borderColor: 'rgba(200,131,74,0.2)' }}
+            />
+          </div>
+          <div className="max-h-56 overflow-y-auto py-1 divide-y divide-slate-100">
+            {filtered.length > 0 ? (
+              filtered.map((opt, idx) => {
+                const val = typeof opt === 'string' ? opt : opt.value;
+                const lbl = typeof opt === 'string' ? opt : (opt.label || opt.value);
+                const isSelected = selectedList.includes(val);
+                return (
+                  <button
+                    key={`${val}-${idx}`}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => toggleValue(val)}
+                    className={`w-full text-left px-3 py-2 text-xs font-bold transition-colors cursor-pointer flex items-center gap-2 hover:bg-[#faf6f0] ${
+                      isSelected ? 'text-[#a86022] bg-[#fff3e8]' : 'text-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                        isSelected ? 'bg-[#c8834a] border-[#c8834a] text-white' : 'bg-white border-slate-300'
+                      }`}
+                    >
+                      {isSelected && <Check className="w-3 h-3" />}
+                    </span>
+                    <span className="truncate flex-1">{lbl}</span>
+                  </button>
+                );
+              })
+            ) : (
+              <div className="px-3 py-3 text-[11px] font-bold text-slate-400 text-center">
+                No matching options
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
