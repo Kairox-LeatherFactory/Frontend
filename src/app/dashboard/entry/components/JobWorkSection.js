@@ -21,6 +21,7 @@ import {
   Barcode,
 } from 'lucide-react';
 import { CameraScannerModal } from '../shared';
+import { localDateStr } from '@/lib/localDate';
 import {
   useGetJobWorkListQuery,
   useDispatchJobWorkMutation,
@@ -869,7 +870,7 @@ function ReceiveJobModal({ job, toast, onClose, onSuccess }) {
   const [returnedPieceIds, setReturnedPieceIds] = useState('');
   const [rejectedPieceIds, setRejectedPieceIds] = useState('');
   const [shortPieceIds, setShortPieceIds] = useState('');
-  const [workDate, setWorkDate] = useState(new Date().toISOString().slice(0, 10));
+  const [workDate, setWorkDate] = useState(localDateStr());
 
   const [returnedBarcodeInput, setReturnedBarcodeInput] = useState('');
   const [rejectedBarcodeInput, setRejectedBarcodeInput] = useState('');
