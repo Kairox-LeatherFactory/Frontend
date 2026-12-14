@@ -1,5 +1,5 @@
 'use client';
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useRef, useEffect, useEffectEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -121,8 +121,8 @@ export default function InventoryPage() {
   const [commitLoading, setCommitLoading] = useState(false);
   const fileInputRef = useRef(null);
 
-  const loadData = async () => {
-    setLoading(true);
+  // Fetches the check + stock items; state is only set once the requests settle.
+  const fetchData = async () => {
     try {
       const [checkRes, itemsRes] = await Promise.all([
         apiRunInventoryCheck(token, IDS.bom_clermont),
@@ -137,7 +137,15 @@ export default function InventoryPage() {
     }
   };
 
-  useEffect(() => { loadData(); }, []);
+  const loadData = async () => {
+    setLoading(true);
+    await fetchData();
+  };
+
+  // Initial load runs once on mount (loading already starts as true); an Effect
+  // Event so it reads the current token without re-running when it changes.
+  const loadInitialData = useEffectEvent(() => { fetchData(); });
+  useEffect(() => { loadInitialData(); }, []);
 
   const handleFileUpload = async (e) => {
     const file = e.target.files?.[0];

@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Loader2, Pencil, Truck, CheckCircle2, XCircle, ArrowRight, PlusCircle, Building2 } from 'lucide-react';
 import {
   useCreateSupplierOrderMutation,
@@ -28,16 +28,21 @@ export function SupplierOrdersScreen({ showToast, prefill, onArrived }) {
   const [editForm, setEditForm] = useState({ article: '', colour: '', thickness: '', dcm: '', qty: '' });
   const [savingEdit, setSavingEdit] = useState(false);
 
-  useEffect(() => {
-    if (!prefill) return;
-    setCategory(prefill.category || 'LEATHER');
-    setSubtype(prefill.subtype || '');
-    setArticle(prefill.article || '');
-    setColour(prefill.colour || '');
-    setThickness(prefill.thickness || '');
-    setQty(prefill.qty || '');
-    setSupplierId(prefill.supplier_id || '');
-  }, [prefill]);
+  // Re-apply the prefill when the prop changes (adjusted during render; the
+  // initial values above already come from the first prefill)
+  const [prevPrefill, setPrevPrefill] = useState(prefill);
+  if (prefill !== prevPrefill) {
+    setPrevPrefill(prefill);
+    if (prefill) {
+      setCategory(prefill.category || 'LEATHER');
+      setSubtype(prefill.subtype || '');
+      setArticle(prefill.article || '');
+      setColour(prefill.colour || '');
+      setThickness(prefill.thickness || '');
+      setQty(prefill.qty || '');
+      setSupplierId(prefill.supplier_id || '');
+    }
+  }
 
   // 14.1 POST /suppliers/orders
   const handleCreate = async () => {

@@ -194,7 +194,7 @@ export default function StorePieceMaterialsModal({ isOpen, pieceCode, onClose })
           {!isFetching && activeTab === "not_applicable" && (
             <div className="space-y-3">
               <p className="text-xs font-medium text-slate-500">
-                These lines belong to the style's master specification but are excluded from THIS garment due to size or colourway scoping.
+                These lines belong to the style&apos;s master specification but are excluded from THIS garment due to size or colourway scoping.
               </p>
               <div className="space-y-2.5">
                 {notApplicable.length === 0 && (

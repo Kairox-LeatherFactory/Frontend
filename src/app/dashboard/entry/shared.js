@@ -4,6 +4,26 @@ import { createPortal } from 'react-dom';
 import { useAuth } from '@/context/AuthContext';
 import { Camera, X, AlertTriangle, ChevronDown, Zap, ZapOff, Sun } from 'lucide-react';
 
+// Browser problems that rule the camera out before we even try to start it.
+// Only called on the client: CameraScannerModal portals into document.body,
+// so it is never server-rendered (or hydrated).
+function getCameraEnvError() {
+  // getUserMedia is only exposed by the browser on a secure origin
+  // (https:// or localhost). Loaded over plain http:// — e.g. a phone
+  // hitting the dev machine's LAN IP directly, which is exactly how this
+  // gets tested from a real device — `navigator.mediaDevices` is simply
+  // undefined on most mobile browsers: no permission prompt, no error
+  // from html5-qrcode, nothing. Catch that up front with a clear message
+  // instead of leaving the tap looking like it did nothing at all.
+  if (typeof window !== 'undefined' && !window.isSecureContext) {
+    return "Camera access needs a secure connection. This page is loaded over http:// — open it via https:// (or localhost on the same machine) to use the camera, or type the barcode manually.";
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return "This browser doesn't expose camera access here. Please type the barcode manually.";
+  }
+  return null;
+}
+
 // Mobile camera barcode scanner — a shared modal used by all three doors
 // (Barcode Gun's SKU/piece scan, Store Hub's piece scan, and the
 // shared Worker Verify step). Each caller renders its own instance, gated by
@@ -11,11 +31,27 @@ import { Camera, X, AlertTriangle, ChevronDown, Zap, ZapOff, Sun } from 'lucide-
 // to reach into that caller's own local state — a single shared instance in
 // page.js can't do that once the doors are split into separate components.
 export function CameraScannerModal({ onClose, onScan, title = "Scan Barcode" }) {
-  const [cameraError, setCameraError] = useState(null);
+  // Starts out holding the browser-capability error (if any), so the
+  // scanner effect below never has to set it synchronously.
+  const [cameraError, setCameraError] = useState(getCameraEnvError);
   const [torchAvailable, setTorchAvailable] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [brightnessBoost, setBrightnessBoost] = useState(false);
   const trackRef = useRef(null);
+
+  // Every re-run of the scanner effect (onScan / onClose / torchOn changed)
+  // used to put the browser-capability error back in place — e.g. over the
+  // 7s "didn't respond" message. Keep doing that, while rendering instead.
+  const [scannerEffectDeps, setScannerEffectDeps] = useState({ onScan, onClose, torchOn });
+  if (
+    scannerEffectDeps.onScan !== onScan ||
+    scannerEffectDeps.onClose !== onClose ||
+    scannerEffectDeps.torchOn !== torchOn
+  ) {
+    setScannerEffectDeps({ onScan, onClose, torchOn });
+    const envError = getCameraEnvError();
+    if (envError) setCameraError(envError);
+  }
 
   const handleToggleTorch = async () => {
     const track = trackRef.current;
@@ -50,21 +86,9 @@ export function CameraScannerModal({ onClose, onScan, title = "Scan Barcode" }) 
       if (scanner && scanner.isScanning) scanner.stop().catch(() => {});
     }, 7000);
 
-    // getUserMedia is only exposed by the browser on a secure origin
-    // (https:// or localhost). Loaded over plain http:// — e.g. a phone
-    // hitting the dev machine's LAN IP directly, which is exactly how this
-    // gets tested from a real device — `navigator.mediaDevices` is simply
-    // undefined on most mobile browsers: no permission prompt, no error
-    // from html5-qrcode, nothing. Catch that up front with a clear message
-    // instead of leaving the tap looking like it did nothing at all.
-    if (typeof window !== 'undefined' && !window.isSecureContext) {
-      setCameraError("Camera access needs a secure connection. This page is loaded over http:// — open it via https:// (or localhost on the same machine) to use the camera, or type the barcode manually.");
-      return;
-    }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setCameraError("This browser doesn't expose camera access here. Please type the barcode manually.");
-      return;
-    }
+    // No secure origin / no getUserMedia (see getCameraEnvError): the error
+    // is already in cameraError state, so there's nothing to start.
+    if (getCameraEnvError()) return;
 
     import('html5-qrcode').then(({ Html5Qrcode, Html5QrcodeSupportedFormats }) => {
       if (isStopped) return;

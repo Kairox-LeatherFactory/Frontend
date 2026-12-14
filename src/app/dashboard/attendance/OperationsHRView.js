@@ -38,22 +38,27 @@ export default function OperationsHRView({ workers = [] }) {
     offset: (page - 1) * PER_PAGE,
   });
 
-  useEffect(() => {
+  // Merge each fetched page into loadedRoster whenever the page data or the
+  // page number changes (adjust-state-during-render instead of an effect).
+  const [syncedPage, setSyncedPage] = useState({ data: undefined, page });
+  if (rosterPageData !== syncedPage.data || page !== syncedPage.page) {
+    setSyncedPage({ data: rosterPageData, page });
     const items = rosterPageData?.items;
-    if (!Array.isArray(items)) return;
-    setLoadedRoster((prev) => {
-      if (page === 1) return items;
-      const seen = new Set(prev.map((r) => r.id));
-      const next = [...prev];
-      for (const r of items) {
-        if (!seen.has(r.id)) {
-          seen.add(r.id);
-          next.push(r);
+    if (Array.isArray(items)) {
+      setLoadedRoster((prev) => {
+        if (page === 1) return items;
+        const seen = new Set(prev.map((r) => r.id));
+        const next = [...prev];
+        for (const r of items) {
+          if (!seen.has(r.id)) {
+            seen.add(r.id);
+            next.push(r);
+          }
         }
-      }
-      return next;
-    });
-  }, [rosterPageData, page]);
+        return next;
+      });
+    }
+  }
 
   const roster = loadedRoster;
   const refetchRoster = () => {

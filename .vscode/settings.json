@@ -1,0 +1,5 @@
+{
+    "fileExtensionFixer.folderLanguages": {
+        ".simple-workflow/docs/session-log": ".js"
+    }
+}

@@ -17,17 +17,22 @@ const cards = [
 export default function ProcurementOverview() {
   const { token } = useAuth();
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  // Nothing is fetched without a token, so there is nothing to wait for.
+  const [loading, setLoading] = useState(!!token);
+
+  // Token changed: show the spinner while the new token's data loads, or drop it
+  // when there is no token (adjusting state during render instead of inside the effect).
+  const [prevToken, setPrevToken] = useState(token);
+  if (token !== prevToken) {
+    setPrevToken(token);
+    setLoading(!!token);
+  }
 
   // Fetch procurement overview data
   useEffect(() => {
-    if (!token) {
-      setLoading(false);
-      return;
-    }
+    if (!token) return;
     let cancelled = false;
     (async () => {
-      setLoading(true);
       try {
         const [nRes, tRes, poRes] = await Promise.allSettled([
           apiGetNotifications(token),

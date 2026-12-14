@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, CheckCircle2, XCircle, Save, Loader2, AlertTriangle, FileDown, Lock, RotateCcw, PackageCheck, Info, AlertCircle } from 'lucide-react';
 import SpotlightCard from '@/components/SpotlightCard';
@@ -65,8 +65,8 @@ export default function BOMReviewPage() {
     return { ...res, items: res.items || res.bom_items || [] };
   };
 
-  const load = async () => {
-    setLoading(true);
+  // Fetches the BOM; state is only set once the request settles.
+  const fetchBom = async () => {
     try {
       const raw = await apiGetBom(token, id);
       setBom(normalizeBom(raw, id));
@@ -77,14 +77,33 @@ export default function BOMReviewPage() {
     }
   };
 
+  const load = async () => {
+    setLoading(true);
+    await fetchBom();
+  };
+
+  // A new id shows the spinner again before the effect below fetches it
+  // (adjusting state during render instead of inside the effect).
+  const [prevId, setPrevId] = useState(id);
+  if (id !== prevId) {
+    setPrevId(id);
+    if (id) setLoading(true);
+  }
+
+  // Effect Events: the effect stays keyed on `id` only, while these read token/id.
+  const fetchInitialBom = useEffectEvent(() => { fetchBom(); });
+  const fetchFreshBom = useEffectEvent(async () => {
+    const raw = await apiGetBom(token, id);
+    return normalizeBom(raw, id);
+  });
+
   useEffect(() => {
     let timer = null;
     if (id) {
-      load();
+      fetchInitialBom();
       timer = setInterval(async () => {
         try {
-          const raw = await apiGetBom(token, id);
-          const fresh = normalizeBom(raw, id);
+          const fresh = await fetchFreshBom();
           if (fresh) {
             setBom(fresh);
             if (fresh.items?.length > 0 && fresh.status !== 'queued' && fresh.status !== 'processing') clearInterval(timer);
@@ -164,7 +183,7 @@ export default function BOMReviewPage() {
       {bom.status === 'draft' && (
         <div className="p-4 rounded-2xl bg-[#faf6f0] border border-[#c8834a]/30 flex gap-3 text-xs text-[#c8834a]">
           <AlertTriangle className="w-5 h-5 shrink-0" />
-          <div><b className="font-black">Review Required.</b> Please verify the "Usage per Item" and "Unit Price" for all materials before sending to purchasing. Click any item card to edit its details.</div>
+          <div><b className="font-black">Review Required.</b> Please verify the &quot;Usage per Item&quot; and &quot;Unit Price&quot; for all materials before sending to purchasing. Click any item card to edit its details.</div>
         </div>
       )}
 

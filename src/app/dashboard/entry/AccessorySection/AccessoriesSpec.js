@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useEffectEvent } from 'react';
 import {
   CheckCircle2, XCircle, AlertTriangle, Loader2, ChevronDown, ChevronRight, Truck, PackageCheck,
 } from 'lucide-react';
@@ -38,9 +38,8 @@ export function StyleAccessoriesPanel({ styleId, canEdit, token, showToast, piec
 
   const [createSupplierOrder] = useCreateSupplierOrderMutation();
 
-  const load = useCallback(async () => {
-    if (!token || !styleId) return;
-    setLoading(true); setError('');
+  // Request + result handling only; loading/error are raised by the caller.
+  const fetchSpec = useCallback(async () => {
     try {
       const data = await triggerGetStyleMaterialSpec(styleId).unwrap();
       setSpec(data);
@@ -52,9 +51,29 @@ export function StyleAccessoriesPanel({ styleId, canEdit, token, showToast, piec
     } finally {
       setLoading(false);
     }
-  }, [styleId]);
+  }, [styleId, triggerGetStyleMaterialSpec]);
 
-  useEffect(() => { load(); }, [load]);
+  const load = useCallback(async () => {
+    if (!token || !styleId) return;
+    setLoading(true); setError('');
+    await fetchSpec();
+  }, [token, styleId, fetchSpec]);
+
+  // On a styleId change, raise loading / clear the error in the same render
+  // (previously done synchronously inside the effect). On mount the initial
+  // state already matches.
+  const [prevStyleId, setPrevStyleId] = useState(styleId);
+  if (styleId !== prevStyleId) {
+    setPrevStyleId(styleId);
+    if (token && styleId) { setLoading(true); setError(''); }
+  }
+
+  // Fetch on mount and on styleId change only (as before); the effect event
+  // reads the latest token without making it re-trigger the fetch.
+  const fetchSpecForStyle = useEffectEvent(() => {
+    if (token && styleId) fetchSpec();
+  });
+  useEffect(() => { fetchSpecForStyle(); }, [styleId]);
 
   const leatherLines = (spec?.lines || []).filter((l) => l.category === 'LEATHER' && l.is_active !== false);
   const liningLines = (spec?.lines || []).filter((l) => l.category === 'LINING' && l.is_active !== false);
@@ -286,16 +305,15 @@ export function KitStatusMini({ kit }) {
  */
 export function AccessoryKitCard({ drawer, token, employee, onIssued }) {
   const [issueAccessoryKit] = useIssueAccessoryKitMutation();
-  const [loading, setLoading] = useState(true);
+  // With nothing to look up, the mount effect used to drop straight to false
+  const [loading, setLoading] = useState(() => !!(token && (drawer?.id || drawer?.drawer_code)));
   const [requirement, setRequirement] = useState(null);
   const [issuing, setIssuing] = useState(false);
   const [error, setError] = useState('');
   const [triggerBarcodeResolve] = useLazyBarcodeResolveQuery();
 
-  const load = useCallback(async () => {
-    const code = drawer?.id || drawer?.drawer_code;
-    if (!token || !code) { setLoading(false); return; }
-    setLoading(true); setError('');
+  // Request + result handling only; loading/error are raised by the caller.
+  const fetchRequirement = useCallback(async (code) => {
     try {
       const res = await triggerBarcodeResolve(code).unwrap();
       const req = res?.material_requirement || res?.drawer?.material_requirement || res?.piece?.material_requirement || null;
@@ -309,9 +327,28 @@ export function AccessoryKitCard({ drawer, token, employee, onIssued }) {
     } finally {
       setLoading(false);
     }
-  }, [token, drawer?.id, drawer?.drawer_code]);
+  }, [triggerBarcodeResolve]);
 
-  useEffect(() => { load(); }, [load]);
+  const load = useCallback(async () => {
+    const code = drawer?.id || drawer?.drawer_code;
+    if (!token || !code) { setLoading(false); return; }
+    setLoading(true); setError('');
+    await fetchRequirement(code);
+  }, [token, drawer?.id, drawer?.drawer_code, fetchRequirement]);
+
+  // When the lookup target changes, adjust loading/error in the same render
+  // (previously done synchronously inside the effect).
+  const [prevTarget, setPrevTarget] = useState({ token, drawerId: drawer?.id, drawerCode: drawer?.drawer_code });
+  if (prevTarget.token !== token || prevTarget.drawerId !== drawer?.id || prevTarget.drawerCode !== drawer?.drawer_code) {
+    setPrevTarget({ token, drawerId: drawer?.id, drawerCode: drawer?.drawer_code });
+    if (token && (drawer?.id || drawer?.drawer_code)) { setLoading(true); setError(''); } else { setLoading(false); }
+  }
+
+  useEffect(() => {
+    const code = drawer?.id || drawer?.drawer_code;
+    if (!token || !code) return;
+    fetchRequirement(code);
+  }, [token, drawer?.id, drawer?.drawer_code, fetchRequirement]);
 
   const handleIssue = async (e) => {
     e.stopPropagation();
