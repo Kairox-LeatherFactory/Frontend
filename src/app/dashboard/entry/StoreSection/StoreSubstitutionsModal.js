@@ -202,7 +202,7 @@ export default function StoreSubstitutionsModal({ isOpen, onClose, canApproveSub
                       <span>
                         Decided by: <strong className="text-slate-800">{req.decided_by || "Manager"}</strong>
                       </span>
-                      {req.decision_note && <span className="italic">"{req.decision_note}"</span>}
+                      {req.decision_note && <span className="italic">&quot;{req.decision_note}&quot;</span>}
                     </div>
                   )}
                 </div>

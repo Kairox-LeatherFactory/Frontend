@@ -1,11 +1,13 @@
 import { createSlice } from '@reduxjs/toolkit';
+import { localDateStr } from '@/lib/localDate';
 
 const entrySlice = createSlice({
   name: 'entry',
   initialState: {
     // 1. General UI State
     activeDoor: 'manual', // 'barcode' | 'manual' | 'store' | 'breakdown'
-    date: new Date().toISOString().slice(0, 10),
+    // LOCAL day — the UTC day was yesterday/tomorrow depending on the PC's region.
+    date: localDateStr(),
     successMsg: '',
     errorMsg: '',
 

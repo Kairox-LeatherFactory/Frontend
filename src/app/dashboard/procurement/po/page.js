@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useEffectEvent, useMemo } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -61,9 +61,14 @@ export default function SupplierPOPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [toast, setToast] = useState(null);
 
-  // Load all PO & Supplier data
-  const loadData = async (silent = false) => {
-    if (!silent) setLoading(true);
+  // Declared before loadData, which calls it (a const is unusable before its line).
+  const showToast = (type, msg) => {
+    setToast({ type, msg });
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  // Fetches all PO & Supplier data; state is only set once the requests settle.
+  const fetchData = async (silent) => {
     try {
       const [poRes, supRes, trackRes] = await Promise.all([
         apiGetPOs(token),
@@ -82,14 +87,25 @@ export default function SupplierPOPage() {
     }
   };
 
-  useEffect(() => {
-    loadData();
-  }, [token]);
-
-  const showToast = (type, msg) => {
-    setToast({ type, msg });
-    setTimeout(() => setToast(null), 4000);
+  // Load all PO & Supplier data
+  const loadData = async (silent = false) => {
+    if (!silent) setLoading(true);
+    await fetchData(silent);
   };
+
+  // A new token shows the spinner again before the effect below refetches
+  // (adjusting state during render instead of inside the effect).
+  const [prevToken, setPrevToken] = useState(token);
+  if (token !== prevToken) {
+    setPrevToken(token);
+    setLoading(true);
+  }
+
+  // Effect Event so the effect stays keyed on the token only, as before.
+  const fetchForToken = useEffectEvent(() => { fetchData(false); });
+  useEffect(() => {
+    fetchForToken();
+  }, [token]);
 
   // Drag and Drop Handlers for Kanban
   const [draggedPoId, setDraggedPoId] = useState(null);

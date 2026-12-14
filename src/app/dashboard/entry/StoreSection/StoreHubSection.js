@@ -1,5 +1,5 @@
 "use client";
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useGetEmployeesQuery } from "@/store/slices/adminApiSlice";
 
@@ -19,6 +19,9 @@ import {
   setStoreFilters,
   setPieceLookupInput as reduxSetPieceLookupInput,
 } from "@/store/slices/storeHubSlice";
+
+// No-op subscription: lets useSyncExternalStore report "mounted" (false on the server, true on the client)
+const subscribeNoop = () => () => {};
 
 export default function StoreHubSection({
   setSuccessMsg,
@@ -53,12 +56,12 @@ export default function StoreHubSection({
   const canRecordManualIssue = isSuperuser || userRole === "store_manager" || userRole === "store_scan";
 
   const { data: workers = [] } = useGetEmployeesQuery();
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
 
   const [storeApiLoading, setStoreApiLoading] = useState(false);
   const [storePieces, setStorePieces] = useState([]);
-  const [storeLoading, setStoreLoading] = useState(false);
+  // The mount effect below starts fetching straight away whenever there is a token
+  const [storeLoading, setStoreLoading] = useState(() => !!token);
   const [selectedPieces, setSelectedPieces] = useState(new Set());
   const [batchSending, setBatchSending] = useState(false);
   const [storeTotal, setStoreTotal] = useState(0);
@@ -110,11 +113,11 @@ export default function StoreHubSection({
     if (node) observerRef.current.observe(node);
   }, []);
 
-  const fetchLivePieces = useCallback(async () => {
-    if (!token) return;
-    setStoreLoading(true);
+  // Request + result handling only; callers raise storeLoading before calling it.
+  const loadLivePieces = useCallback(async () => {
+    const request = triggerListStorePieces({ limit: 500 }).unwrap();
     try {
-      const res = await triggerListStorePieces({ limit: 500 }).unwrap();
+      const res = await request;
       const items = res?.pieces || res?.items || (Array.isArray(res) ? res : []);
       setStorePieces(items);
       if (typeof res?.total === "number") setStoreTotal(res.total);
@@ -129,11 +132,27 @@ export default function StoreHubSection({
     } finally {
       setStoreLoading(false);
     }
-  }, [token, triggerListStorePieces, setErrorMsg]);
+  }, [triggerListStorePieces, setErrorMsg]);
+
+  const fetchLivePieces = useCallback(async () => {
+    if (!token) return;
+    setStoreLoading(true);
+    await loadLivePieces();
+  }, [token, loadLivePieces]);
+
+  // The fetch effect re-runs whenever token / setErrorMsg change identity (same
+  // deps as before), so raise storeLoading in that same render instead of
+  // synchronously inside the effect.
+  const [prevFetchDeps, setPrevFetchDeps] = useState({ token, setErrorMsg });
+  if (prevFetchDeps.token !== token || prevFetchDeps.setErrorMsg !== setErrorMsg) {
+    setPrevFetchDeps({ token, setErrorMsg });
+    if (token) setStoreLoading(true);
+  }
 
   useEffect(() => {
-    fetchLivePieces();
-  }, [fetchLivePieces]);
+    if (!token) return;
+    loadLivePieces();
+  }, [token, loadLivePieces]);
 
   const handleStoreVerify = async (pieceOverride, lotOverride, partModeOverride) => {
     setStoreApiLoading(true);

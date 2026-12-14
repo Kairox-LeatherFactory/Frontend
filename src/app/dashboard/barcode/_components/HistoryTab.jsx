@@ -62,7 +62,10 @@ export default function HistoryTab({
   // --------------------------------------------------------------------------
   // 2. HELPER: LABELED FILTER DROPDOWN
   // --------------------------------------------------------------------------
-  const FilterSelect = ({ label, field, opts }) => (
+  // A plain render function, NOT a component: a component defined inside this
+  // one is a new type on every render, so React unmounted and remounted all
+  // five dropdowns each time any state changed (losing focus / open state).
+  const renderFilterSelect = ({ label, field, opts }) => (
     <div>
       <label className="block text-[0.7rem] font-bold uppercase tracking-wide mb-1.5" style={{ color: BRAND.textMuted }}>
         {label}
@@ -85,11 +88,11 @@ export default function HistoryTab({
         className="rounded-2xl p-5 shadow-sm grid gap-4 items-end"
         style={{ background: '#fff', border: `1.5px solid ${BRAND.border}`, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}
       >
-        <FilterSelect label={labels.orderIdLabel} field="orderId" opts={options.orderIds} />
-        <FilterSelect label={labels.styleLabel} field="style" opts={options.styles} />
-        <FilterSelect label={labels.clientLabel} field="client" opts={options.clients} />
-        <FilterSelect label={labels.sizeLabel} field="size" opts={options.sizes} />
-        <FilterSelect label="Operator" field="operator" opts={options.operators} />
+        {renderFilterSelect({ label: labels.orderIdLabel, field: 'orderId', opts: options.orderIds })}
+        {renderFilterSelect({ label: labels.styleLabel, field: 'style', opts: options.styles })}
+        {renderFilterSelect({ label: labels.clientLabel, field: 'client', opts: options.clients })}
+        {renderFilterSelect({ label: labels.sizeLabel, field: 'size', opts: options.sizes })}
+        {renderFilterSelect({ label: 'Operator', field: 'operator', opts: options.operators })}
         <div>
           <label className="block text-[0.7rem] font-bold uppercase tracking-wide mb-1.5" style={{ color: BRAND.textMuted }}>Print Status</label>
           <ScreenSafeSelect

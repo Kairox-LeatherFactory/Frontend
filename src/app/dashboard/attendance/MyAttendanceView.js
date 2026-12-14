@@ -48,24 +48,29 @@ export default function MyAttendanceView() {
     offset: (page - 1) * PER_PAGE,
   });
 
-  useEffect(() => {
+  // Merge each fetched page into loadedHistory whenever the page data or the
+  // page number changes (adjust-state-during-render instead of an effect).
+  const [syncedPage, setSyncedPage] = useState({ data: undefined, page });
+  if (historyPageData !== syncedPage.data || page !== syncedPage.page) {
+    setSyncedPage({ data: historyPageData, page });
     const items = historyPageData?.items;
-    if (!Array.isArray(items)) return;
-    const reversed = [...items].reverse();
-    setLoadedHistory((prev) => {
-      if (page === 1) return reversed;
-      const seen = new Set(prev.map((r) => r.id ?? r.work_date));
-      const next = [...prev];
-      for (const r of reversed) {
-        const key = r.id ?? r.work_date;
-        if (!seen.has(key)) {
-          seen.add(key);
-          next.push(r);
+    if (Array.isArray(items)) {
+      const reversed = [...items].reverse();
+      setLoadedHistory((prev) => {
+        if (page === 1) return reversed;
+        const seen = new Set(prev.map((r) => r.id ?? r.work_date));
+        const next = [...prev];
+        for (const r of reversed) {
+          const key = r.id ?? r.work_date;
+          if (!seen.has(key)) {
+            seen.add(key);
+            next.push(r);
+          }
         }
-      }
-      return next;
-    });
-  }, [historyPageData, page]);
+        return next;
+      });
+    }
+  }
 
   const history = loadedHistory;
 

@@ -144,14 +144,18 @@ const response = await scanCheckInApi(payload).unwrap();
  }
  };
   
-  useEffect(() => {
-    if (rosterArray.length > 0) {
-      const inIds = rosterArray.map(r => String(r.employee_id));
-      const outIds = rosterArray.filter(r => r.check_out_at).map(r => String(r.employee_id));
-      setCheckedInIds(prev => new Set([...prev, ...inIds]));
-      setCheckedOutIds(prev => new Set([...prev, ...outIds]));
-    }
-  }, [rosterArray]);
+  // Merge today's roster into the checked-in/out sets whenever a non-empty
+  // roster arrives (adjust-state-during-render instead of an effect). Only a
+  // non-empty rosterArray is compared: the empty fallback is a fresh [] every
+  // render, while a non-empty one is memoised on the RTK Query data.
+  const [syncedRoster, setSyncedRoster] = useState(null);
+  if (rosterArray.length > 0 && rosterArray !== syncedRoster) {
+    setSyncedRoster(rosterArray);
+    const inIds = rosterArray.map(r => String(r.employee_id));
+    const outIds = rosterArray.filter(r => r.check_out_at).map(r => String(r.employee_id));
+    setCheckedInIds(prev => new Set([...prev, ...inIds]));
+    setCheckedOutIds(prev => new Set([...prev, ...outIds]));
+  }
 
 
 //  useEffect(() => {
@@ -184,22 +188,27 @@ const response = await scanCheckInApi(payload).unwrap();
  if (type === 'success') setTimeout(() => setAlert(null), 6000);
  };
 
- useEffect(() => {
+ // Merge each fetched page into loadedWorkers whenever the page data or the
+ // page number changes (adjust-state-during-render instead of an effect).
+ const [syncedPage, setSyncedPage] = useState({ data: undefined, page });
+ if (empPageData !== syncedPage.data || page !== syncedPage.page) {
+   setSyncedPage({ data: empPageData, page });
    const items = empPageData?.items;
-   if (!Array.isArray(items) || items.length === 0) return;
-   setLoadedWorkers((prev) => {
-     if (page === 1 && prev.length === 0) return items;
-     const seen = new Set(prev.map((w) => w.id));
-     const next = [...prev];
-     for (const w of items) {
-       if (!seen.has(w.id)) {
-         seen.add(w.id);
-         next.push(w);
+   if (Array.isArray(items) && items.length > 0) {
+     setLoadedWorkers((prev) => {
+       if (page === 1 && prev.length === 0) return items;
+       const seen = new Set(prev.map((w) => w.id));
+       const next = [...prev];
+       for (const w of items) {
+         if (!seen.has(w.id)) {
+           seen.add(w.id);
+           next.push(w);
+         }
        }
-     }
-     return next;
-   });
- }, [empPageData, page]);
+       return next;
+     });
+   }
+ }
 
  const dailyWorkers = useMemo(() => {
    if (isSearching) return Array.isArray(allEmployees) ? allEmployees : [];

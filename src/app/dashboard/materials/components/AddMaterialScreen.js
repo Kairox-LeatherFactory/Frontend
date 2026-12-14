@@ -29,7 +29,7 @@ export function AddMaterialScreen({ showToast, onSuccess, onDuplicate }) {
 
   const { data: spec } = useGetMaterialSpecQuery({ category, subtype }, { skip: !category });
   const { data: lotsRes } = useGetMaterialLotsQuery({ category, subtype: subtype || undefined }, { skip: !category });
-  const availableLots = lotsRes?.lots || [];
+  const availableLots = useMemo(() => lotsRes?.lots || [], [lotsRes]);
 
   const isLeather = category === 'LEATHER' || spec?.uom === 'dcm';
 

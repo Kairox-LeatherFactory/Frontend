@@ -155,6 +155,26 @@ export const apiSlice = createApi({
       query: ({ row_id, payload }) => ({ url: `/api/v1/cutting/rows/${row_id}`, method: 'PATCH', body: payload }),
       invalidatesTags: ['CuttingGrid']
     }),
+    // POST /cutting/rows/assign — the only way to CLEAR a cutter (an explicit
+    // null). PATCH /cutting/rows/{id} ignores null and rejects "" as a UUID.
+    assignCuttingCutters: builder.mutation({
+      query: (assignments) => ({ url: '/api/v1/cutting/rows/assign', method: 'POST', body: { assignments } }),
+      invalidatesTags: ['CuttingGrid']
+    }),
+    // id → { name } for the cutters on the grid. The grid payload only names
+    // cutters checked in TODAY, so an older row's cutter arrives nameless.
+    // One GET /employees/{id} per unique id (a handful of cutters), cached.
+    getEmployeeNames: builder.query({
+      async queryFn(employeeIds, _api, _extra, fetchWithBQ) {
+        const unique = [...new Set((employeeIds || []).filter(Boolean).map(String))];
+        const pairs = await Promise.all(unique.map(async (id) => {
+          const res = await fetchWithBQ(`/api/v1/employees/${encodeURIComponent(id)}`);
+          return res?.data?.name ? [id, { name: res.data.name }] : null;
+        }));
+        return { data: Object.fromEntries(pairs.filter(Boolean)) };
+      },
+      keepUnusedDataFor: 600,
+    }),
     approveCuttingRow: builder.mutation({
       query: (arg) => {
         const row_id = typeof arg === 'string' ? arg : arg.row_id;
@@ -507,6 +527,8 @@ export const {
   useGetCuttingSheetQuery,
   useLazyGetCuttingSheetQuery,
   useGenerateCuttingRowsMutation,
+  useAssignCuttingCuttersMutation,
+  useGetEmployeeNamesQuery,
   useCreateCuttingSheetMutation,
   useUpdateCuttingSheetMutation,
   useDeleteCuttingSheetMutation,

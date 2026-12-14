@@ -21,6 +21,7 @@ import {
   Barcode,
 } from 'lucide-react';
 import { CameraScannerModal } from '../shared';
+import { localDateStr } from '@/lib/localDate';
 import {
   useGetJobWorkListQuery,
   useDispatchJobWorkMutation,
@@ -336,7 +337,7 @@ export default function JobWorkSection() {
               ) : filteredJobs.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="p-12 text-center text-slate-400 font-bold bg-slate-50/50">
-                    No job work dispatches found. Click "Dispatch Job" to send garments to a vendor.
+                    No job work dispatches found. Click &quot;Dispatch Job&quot; to send garments to a vendor.
                   </td>
                 </tr>
               ) : (
@@ -869,7 +870,7 @@ function ReceiveJobModal({ job, toast, onClose, onSuccess }) {
   const [returnedPieceIds, setReturnedPieceIds] = useState('');
   const [rejectedPieceIds, setRejectedPieceIds] = useState('');
   const [shortPieceIds, setShortPieceIds] = useState('');
-  const [workDate, setWorkDate] = useState(new Date().toISOString().slice(0, 10));
+  const [workDate, setWorkDate] = useState(localDateStr());
 
   const [returnedBarcodeInput, setReturnedBarcodeInput] = useState('');
   const [rejectedBarcodeInput, setRejectedBarcodeInput] = useState('');
