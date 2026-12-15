@@ -1,9 +1,11 @@
 //  production logger,wages page and login page apislice
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 import { logout } from './authSlice';
+import { log } from '@/lib/logger';
 
 const rawBaseQuery = fetchBaseQuery({
   baseUrl: '',
+  timeout: 30000,
   prepareHeaders: (headers, { getState }) => {
     const token = getState().auth?.token || (typeof window !== 'undefined' ? localStorage.getItem('kairox_token') : null);
     if (token) {
@@ -13,9 +15,23 @@ const rawBaseQuery = fetchBaseQuery({
   },
 });
 
+const isTransientError = (error) => {
+  if (!error) return false;
+  if (error.status === 'FETCH_ERROR' || error.status === 'TIMEOUT_ERROR') return true;
+  return error.status === 502 || error.status === 503 || error.status === 504;
+};
+
 const baseQueryWithReauth = async (args, api, extraOptions) => {
-  const result = await rawBaseQuery(args, api, extraOptions);
+  const method = typeof args === 'string' ? 'GET' : String(args?.method || 'GET').toUpperCase();
   const url = typeof args === 'string' ? args : args?.url || '';
+  const maxRetries = method === 'GET' ? 2 : 0;
+
+  let result = await rawBaseQuery(args, api, extraOptions);
+  for (let attempt = 0; attempt < maxRetries && isTransientError(result?.error); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+    result = await rawBaseQuery(args, api, extraOptions);
+  }
+
   if (result?.error?.status === 401 && !url.includes('/auth/login')) {
     if (typeof window !== 'undefined') {
       localStorage.removeItem('kairox_user');
@@ -26,7 +42,15 @@ const baseQueryWithReauth = async (args, api, extraOptions) => {
         window.location.replace('/');
       }
     }
+  } else if (result?.error && (result.error.status >= 500 || result.error.status === 'FETCH_ERROR' || result.error.status === 'TIMEOUT_ERROR')) {
+    log.error('API request failed', {
+      url,
+      method,
+      status: result.error.status,
+      page: typeof window !== 'undefined' ? window.location.pathname : '',
+    });
   }
+
   return result;
 };
 

@@ -31,7 +31,8 @@ import {
   useDeleteLotSheetMutation,
   useCompleteMaterialArrivalMutation,
   useGetMaterialLotsQuery,
-  useGetLotSheetsQuery
+  useGetLotSheetsQuery,
+  useGetSuppliersQuery,
 } from '@/store/slices/materialApiSlice';
 import { errMsg, MultiSelectFilterCombobox, CATEGORY_SUBTYPES } from './shared';
 
@@ -52,6 +53,11 @@ function isArrivalCompleted(a) {
 }
 
 export function ArrivalsScreen({ showToast }) {
+  const { data: suppliers = [] } = useGetSuppliersQuery();
+  const supplierMap = useMemo(
+    () => new Map(suppliers.map((s) => [String(s.id || s.supplier_id), s.name])),
+    [suppliers]
+  );
   const [selectedArrival, setSelectedArrival] = useState(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
@@ -486,6 +492,7 @@ export function ArrivalsScreen({ showToast }) {
                 <th className="p-3.5">Thickness / Size</th>
                 <th className="p-3.5 text-right">Sheets</th>
                 <th className="p-3.5 text-right">Total Qty</th>
+                <th className="p-3.5">Supplier</th>
                 <th className="p-3.5">Date</th>
                 <th className="p-3.5">Status</th>
                 <th className="p-3.5 text-right">Action</th>
@@ -514,6 +521,9 @@ export function ArrivalsScreen({ showToast }) {
                     <td className="p-3.5 text-slate-500 font-medium">{arrival.thickness || arrival.size || '—'}</td>
                     <td className="p-3.5 text-right font-bold text-slate-700">{sheetCount ?? '—'}</td>
                     <td className="p-3.5 text-right font-bold text-slate-700">{qty} {uom}</td>
+                    <td className="p-3.5 text-slate-600 font-bold">
+                      {arrival.supplier_name || supplierMap.get(String(arrival.supplier_id || '')) || '—'}
+                    </td>
                     <td className="p-3.5 text-slate-500 font-medium">{when ? new Date(when).toLocaleDateString('en-GB') : '—'}</td>
                     <td className="p-3.5">
                       <span
@@ -877,10 +887,7 @@ function ArrivalInspectionDetail({ arrival, onBack, showToast }) {
           <ArrowLeft className="w-4 h-4" /> Back to Arrivals
         </button>
 
-        <div className="text-right">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Receipt ID</span>
-          <span className="font-mono text-xs font-bold text-slate-800">{receiptId}</span>
-        </div>
+        
       </div>
 
       {/* Fields (Article, Colour, Thickness, Supplier) - NO TOP DCM FIELD */}

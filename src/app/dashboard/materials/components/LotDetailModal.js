@@ -2,14 +2,19 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Lock, Pencil, Loader2, PackagePlus, Trash2 } from 'lucide-react';
-import { usePatchMaterialLotMutation, useRetireMaterialLotMutation, useGetMaterialLotHistoryQuery, useGetSuppliersQuery }
- from '@/store/slices/materialApiSlice';
 import { errMsg, Tile } from './shared';
+import { usePatchMaterialLotMutation, useAdjustMaterialLotMutation, useRetireMaterialLotMutation, useGetMaterialLotHistoryQuery, useGetSuppliersQuery }
+ from '@/store/slices/materialApiSlice';
 
 // Edit-form values for a lot's editable fields.
 const formFromLot = (lot) => Object.fromEntries((lot.editable_fields || []).map((f) => [f, lot[f] ?? '']));
 export function LotDetail({lot, initialEditing = false, onClose, onChanged, showToast, canEdit, canAdjust, onReceive }) {
-   const [patchMaterialLot] = usePatchMaterialLotMutation();
+    const [adjustMaterialLot] = useAdjustMaterialLotMutation();
+  const [editingQty, setEditingQty] = useState(false);
+  const [newQty, setNewQty] = useState(String(lot.on_hand ?? ''));
+  const [qtyReason, setQtyReason] = useState('');
+  const [adjustingQty, setAdjustingQty] = useState(false); 
+  const [patchMaterialLot] = usePatchMaterialLotMutation();
   const [retireMaterialLot] = useRetireMaterialLotMutation();
 
   const { data: historyRes, isLoading: historyLoading } = useGetMaterialLotHistoryQuery(lot?.lot_id, { skip: !lot?.lot_id });
@@ -33,16 +38,22 @@ export function LotDetail({lot, initialEditing = false, onClose, onChanged, show
   const [confirmRetire, setConfirmRetire] = useState(false);
   const [retiring, setRetiring] = useState(false);
 
-  // Reset form / edit mode when another lot is shown or initialEditing changes.
+  // Reset form / edit mode when another lot is shown or initialEditing / on_hand changes.
   // Adjusted during render (the initial state above covers the first lot);
   // a refreshed copy of the same lot keeps the form as it is.
   const [prevLotId, setPrevLotId] = useState(lot.lot_id);
   const [prevInitialEditing, setPrevInitialEditing] = useState(initialEditing);
-  if (lot.lot_id !== prevLotId || initialEditing !== prevInitialEditing) {
+  const [prevOnHand, setPrevOnHand] = useState(lot.on_hand);
+  if (lot.lot_id !== prevLotId || initialEditing !== prevInitialEditing || lot.on_hand !== prevOnHand) {
     setPrevLotId(lot.lot_id);
     setPrevInitialEditing(initialEditing);
+    setPrevOnHand(lot.on_hand);
     setForm(formFromLot(lot));
-    setEditing(Boolean(initialEditing)); setConfirmRetire(false);
+    setEditing(Boolean(initialEditing));
+    setConfirmRetire(false);
+    setNewQty(String(lot.on_hand ?? ''));
+    setEditingQty(false);
+    setQtyReason('');
   }
 
   const handleSave = async () => {
@@ -55,7 +66,40 @@ export function LotDetail({lot, initialEditing = false, onClose, onChanged, show
       onChanged();
     } catch (e) { showToast(errMsg(e), 'error'); } finally { setSaving(false); }
   };
-
+  const handleAdjustQty = async () => {
+    const parsed = parseFloat(newQty);
+    const usedQty = Number(lot.used || 0);
+    const currentQty = Number(lot.on_hand || 0);
+    if (Number.isNaN(parsed) || parsed < 0) {
+      showToast('Quantity cannot be negative.', 'error');
+      return;
+    }
+    if (parsed < usedQty) {
+      showToast(`Quantity cannot be below already used/issued (${usedQty} ${lot.uom || ''}).`, 'error');
+      return;
+    }
+    const delta = Number((parsed - currentQty).toFixed(3));
+    if (delta === 0) {
+      setEditingQty(false);
+      return;
+    }
+    setAdjustingQty(true);
+    try {
+      await adjustMaterialLot({
+        lotId: lot.lot_id,
+        delta,
+        reason: qtyReason.trim() || 'Manual quantity adjustment',
+      }).unwrap();
+      showToast('Lot quantity updated.', 'success');
+      setEditingQty(false);
+      setQtyReason('');
+      onChanged();
+    } catch (e) {
+      showToast(errMsg(e), 'error');
+    } finally {
+      setAdjustingQty(false);
+    }
+  };
   const handleRetire = async () => {
     setRetiring(true);
     try {
@@ -99,7 +143,56 @@ export function LotDetail({lot, initialEditing = false, onClose, onChanged, show
           <div className="text-xs font-bold text-slate-500">
             {lot.category}{lot.subtype ? ` / ${lot.subtype}` : ''}{lot.thickness ? ` · ${lot.thickness}` : ''}{lot.size ? ` · ${lot.size}` : ''}
           </div>
-
+          {lot.is_active && canAdjust && (
+            <div className="p-3 rounded-xl bg-slate-50 border space-y-2" style={{ borderColor: 'rgba(200,131,74,0.15)' }}>
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Quantity Adjustment</span>
+                {!editingQty && (
+                  <button onClick={() => { setNewQty(String(lot.on_hand ?? '')); setEditingQty(true); }} className="text-[10px] font-black uppercase flex items-center gap-1" style={{ color: '#c8834a' }}>
+                    <Pencil className="w-3 h-3" /> Edit Quantity
+                  </button>
+                )}
+              </div>
+              {editingQty ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold text-slate-400 w-24 shrink-0">New Qty ({lot.uom})</span>
+                    <input
+                      type="number"
+                      step="any"
+                      min={lot.used || 0}
+                      value={newQty}
+                      onChange={(e) => setNewQty(e.target.value)}
+                      className="flex-1 h-8 px-2 border rounded-lg text-xs font-bold bg-white"
+                      style={{ borderColor: 'rgba(200,131,74,0.2)' }}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold text-slate-400 w-24 shrink-0">Reason</span>
+                    <input
+                      type="text"
+                      placeholder="Optional adjustment reason"
+                      value={qtyReason}
+                      onChange={(e) => setQtyReason(e.target.value)}
+                      className="flex-1 h-8 px-2 border rounded-lg text-xs font-bold bg-white"
+                      style={{ borderColor: 'rgba(200,131,74,0.2)' }}
+                    />
+                  </div>
+                  <div className="text-[10px] font-semibold text-slate-400">
+                    Min allowed: {lot.used ?? 0} {lot.uom} (already used/issued)
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <button onClick={handleAdjustQty} disabled={adjustingQty} className="h-8 px-4 rounded-lg font-black text-[10px] uppercase text-white disabled:opacity-50" style={{ background: '#c8834a' }}>
+                      {adjustingQty ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Save Quantity'}
+                    </button>
+                    <button onClick={() => setEditingQty(false)} className="h-8 px-4 rounded-lg font-black text-[10px] uppercase text-slate-500 bg-slate-100">Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs font-bold text-slate-600">Current In Factory: {lot.on_hand} {lot.uom}</div>
+              )}
+            </div>
+          )}
           {lot.is_active && canEdit && (
             <div className="p-3 rounded-xl bg-slate-50 border space-y-2" style={{ borderColor: 'rgba(200,131,74,0.15)' }}>
               <div className="flex items-center justify-between">
@@ -178,22 +271,31 @@ export function LotDetail({lot, initialEditing = false, onClose, onChanged, show
               <div className="text-center text-xs font-bold text-slate-400 p-4">No movement events recorded yet.</div>
             ) : (
               <div className="space-y-2">
-                {historyEvents.map((evt, idx) => (
-                  <div key={idx} className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex items-start gap-3 text-xs">
-                    <div className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center shrink-0 text-[10px] font-black text-slate-500">
-                      {(evt.event_type || '?').substring(0,2).toUpperCase()}
-                    </div>
-                    <div className="flex-1">
-                      <div className="font-bold text-slate-700 flex items-center justify-between">
-                        <span>{evt.event_type}</span>
-                        <span className="text-[10px] text-slate-400">{new Date(evt.timestamp).toLocaleString()}</span>
+                {historyEvents.map((evt, idx) => {
+                  const when = evt.edited_at || evt.timestamp || evt.created_at;
+                  const actor = evt.edited_by || evt.worker_name || evt.user_name;
+                  return (
+                    <div key={idx} className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex items-start gap-3 text-xs">
+                      <div className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center shrink-0 text-[10px] font-black text-slate-500">
+                        {(evt.event_type || 'QT').substring(0,2).toUpperCase()}
                       </div>
-                      {evt.delta && <div className="text-[10px] font-black mt-0.5" style={{ color: '#c8834a' }}>Movement: {evt.delta > 0 ? `+${evt.delta}` : evt.delta}</div>}
-                      {evt.reason && <div className="text-slate-500 mt-0.5">{evt.reason}</div>}
-                      {evt.worker_name && <div className="text-[10px] font-bold text-slate-400 mt-0.5">By: {evt.worker_name}</div>}
+                      <div className="flex-1">
+                        <div className="font-bold text-slate-700 flex items-center justify-between">
+                          <span>{evt.event_type || 'Quantity Edit'}</span>
+                          <span className="text-[10px] text-slate-400">{when ? new Date(when).toLocaleString() : '—'}</span>
+                        </div>
+                        {evt.old_qty != null && evt.new_qty != null && (
+                          <div className="text-[10px] font-black mt-0.5 text-slate-700">
+                            Qty: {evt.old_qty} → {evt.new_qty} {lot.uom || ''}
+                          </div>
+                        )}
+                        {evt.delta && <div className="text-[10px] font-black mt-0.5" style={{ color: '#c8834a' }}>Movement: {evt.delta > 0 ? `+${evt.delta}` : evt.delta}</div>}
+                        {evt.reason && <div className="text-slate-500 mt-0.5">{evt.reason}</div>}
+                        {actor && <div className="text-[10px] font-bold text-slate-400 mt-0.5">By: {actor}</div>}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
