@@ -1130,7 +1130,20 @@ export default function CuttingSheetSection() {
         <CuttingBarcodePrintModal
           rowData={printBarcodeRow}
           stylesList={stylesList}
+          cancelling={isReopeningRow}
           onClose={() => setPrintBarcodeRow(null)}
+          onCancel={async () => {
+            if (printBarcodeRow?._fromApprove) {
+              const rowId = printBarcodeRow.row_id || printBarcodeRow.id;
+              try {
+                const res = await reopenRowMutation({ row_id: rowId, reason: 'Print cancelled' }).unwrap();
+                updateRowInState(res.row || res);
+              } catch (err) {
+                toast.error(apiErrorText(err, 'Failed to revert approval'));
+              }
+            }
+            setPrintBarcodeRow(null);
+          }}
         />
       )}
 
@@ -1245,15 +1258,55 @@ function useCuttingRowEditor({ sNo, row, updateRowInState, presentWorkers = [], 
     }
   };
 
-  // Enter / ArrowRight commit the cell: moving focus away triggers handleCellBlur (the save)
-  const handleCellKeyDown = (e, sheetIndex) => {
-    if (e.key !== 'Enter' && e.key !== 'ArrowRight') return;
+  // Keyboard cell navigation across all row cells (Date, Article, Colour, Cutter, Size, RC No, Sheets 1..17):
+  // Enter / ArrowRight -> next cell, ArrowLeft / Shift+Tab -> previous cell, ArrowUp / ArrowDown -> same column in adjacent row
+  const handleCellKeyDown = (e, sheetIndex = null) => {
+    const isBackward = e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey);
+    const isForward = e.key === 'Enter' || e.key === 'ArrowRight';
+    const isSelect = e.currentTarget.tagName === 'SELECT';
+    const isVertical = !isSelect && (e.key === 'ArrowUp' || e.key === 'ArrowDown');
+
+    if (!isForward && !isBackward && !isVertical) return;
     e.preventDefault();
-    const next = cellRefs.current[sheetIndex + 1];
-    if (next && !next.disabled) {
-      next.focus();
-      next.select();
-    } else {
+
+    const tr = e.currentTarget.closest('tr');
+    if (tr) {
+      if (isForward || isBackward) {
+        const fields = Array.from(tr.querySelectorAll('input:not(:disabled), select:not(:disabled)'));
+        const idx = fields.indexOf(e.currentTarget);
+        const target = isForward ? fields[idx + 1] : fields[idx - 1];
+        if (target) {
+          target.focus();
+          target.select?.();
+        } else {
+          e.currentTarget.blur();
+        }
+        return;
+      }
+
+      // ArrowUp / ArrowDown: move to the same column in the previous/next row
+      const colIdx = e.currentTarget.closest('td')?.cellIndex;
+      if (colIdx == null) return;
+      let sibling = e.key === 'ArrowUp' ? tr.previousElementSibling : tr.nextElementSibling;
+      while (sibling) {
+        const target = sibling.cells?.[colIdx]?.querySelector('input:not(:disabled), select:not(:disabled)');
+        if (target) {
+          target.focus();
+          target.select?.();
+          return;
+        }
+        sibling = e.key === 'ArrowUp' ? sibling.previousElementSibling : sibling.nextElementSibling;
+      }
+      return;
+    }
+
+    // Phone card layout fallback (no <tr>)
+    if (sheetIndex == null) return;
+    const target = isForward ? cellRefs.current[sheetIndex + 1] : isBackward ? cellRefs.current[sheetIndex - 1] : null;
+    if (target && !target.disabled) {
+      target.focus();
+      target.select?.();
+    } else if (isForward || isBackward) {
       e.currentTarget.blur();
     }
   };
@@ -1361,7 +1414,8 @@ function useCuttingRowEditor({ sNo, row, updateRowInState, presentWorkers = [], 
           ...row,
           ...updatedRow,
           rc_no: effectiveRc,
-          sNo
+          sNo,
+          _fromApprove: true,
         });
       }
     } catch (err) {
@@ -1468,7 +1522,7 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
           value={dateVal}
           disabled={isLocked}
           onChange={(e) => setDateVal(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
+          onKeyDown={(e) => handleCellKeyDown(e)}
           onBlur={(e) => handleRowCellBlur('work_date', e.target.value)}
           className="w-full h-9 px-1 text-center font-bold text-slate-700 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-slate-300"
         />
@@ -1482,6 +1536,7 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
           type="text"
           defaultValue={row.article || ''}
           disabled={isLocked}
+          onKeyDown={(e) => handleCellKeyDown(e)}
           onBlur={(e) => handleRowCellBlur('article', e.target.value)}
           className="w-full h-9 text-center font-bold text-[#166534] bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-slate-300"
         />
@@ -1491,6 +1546,7 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
           type="text"
           defaultValue={row.colour || ''}
           disabled={isLocked}
+          onKeyDown={(e) => handleCellKeyDown(e)}
           onBlur={(e) => handleRowCellBlur('colour', e.target.value)}
           className="w-full h-9 text-center font-bold text-[#166534] bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-slate-300"
         />
@@ -1499,6 +1555,7 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
         <select
           value={row.cutter_employee_id || row.cutter_id || ''}
           disabled={isLocked}
+          onKeyDown={(e) => handleCellKeyDown(e)}
           onChange={(e) => handleWorkerChange(e.target.value)}
           className="w-full h-9 px-1 text-center font-bold text-slate-800 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-slate-300 transition-all text-xs cursor-pointer"
         >
@@ -1511,6 +1568,7 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
           value={sizeVal}
           onChange={(e) => setSizeVal(e.target.value)}
           disabled={isLocked}
+          onKeyDown={(e) => handleCellKeyDown(e)}
           onBlur={(e) => handleRowCellBlur('size', e.target.value)}
           className="w-full h-9 text-center font-bold text-slate-800 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-slate-300"
           placeholder="Size"
@@ -1522,6 +1580,7 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
           value={rcNo}
           onChange={(e) => setRcNo(e.target.value)}
           disabled={isLocked}
+          onKeyDown={(e) => handleCellKeyDown(e)}
           onBlur={(e) => handleRowCellBlur('rc_no', e.target.value)}
           className="w-full h-9 text-center font-bold text-blue-800 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-slate-300"
           placeholder="RC No"
@@ -1543,6 +1602,7 @@ const CuttingSheetRow = React.memo(({ sNo, row, updateRowInState, stylesList, pr
           <td key={i} className="p-0 border-r border-slate-200 bg-white group-focus-within:bg-transparent relative z-0 group/cell">
             <input
               ref={(el) => { cellRefs.current[i] = el; }}
+              data-sheet-index={i}
               type="number"
               step="0.01"
               value={displayValue}
@@ -1921,7 +1981,7 @@ function BarcodeSticker({ code }) {
 
 const isUuidString = (str) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(str || '').trim());
 
-function CuttingBarcodePrintModal({ rowData, stylesList = [], onClose }) {
+function CuttingBarcodePrintModal({ rowData, stylesList = [], onClose, onCancel, cancelling = false }) {
   // EVERY HOOK BEFORE THE EARLY RETURN. The `if (!rowData) return null` used to
   // come first, so a render without a row called fewer hooks than one with a
   // row — React's "Rendered more hooks than during the previous render".
@@ -2125,8 +2185,9 @@ function CuttingBarcodePrintModal({ rowData, stylesList = [], onClose }) {
             <h3 className="font-bold text-base">Print Barcode Ticket?</h3>
           </div>
           <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-white text-lg font-bold w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer"
+            onClick={onCancel || onClose}
+            disabled={cancelling}
+            className="text-slate-400 hover:text-white text-lg font-bold w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
           >
             ✕
           </button>
@@ -2167,10 +2228,11 @@ function CuttingBarcodePrintModal({ rowData, stylesList = [], onClose }) {
           <div className="flex items-center gap-3 pt-2 print:hidden print-hide">
             <button
               type="button"
-              onClick={onClose}
-              className="flex-1 py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs uppercase rounded-xl transition-all border border-slate-300 cursor-pointer"
+              onClick={onCancel || onClose}
+              disabled={cancelling}
+              className="flex-1 py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs uppercase rounded-xl transition-all border border-slate-300 cursor-pointer disabled:opacity-50"
             >
-              Cancel
+              {cancelling ? 'Cancelling...' : 'Cancel'}
             </button>
             <button
               type="button"

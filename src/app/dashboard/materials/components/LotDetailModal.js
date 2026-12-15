@@ -271,22 +271,31 @@ export function LotDetail({lot, initialEditing = false, onClose, onChanged, show
               <div className="text-center text-xs font-bold text-slate-400 p-4">No movement events recorded yet.</div>
             ) : (
               <div className="space-y-2">
-                {historyEvents.map((evt, idx) => (
-                  <div key={idx} className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex items-start gap-3 text-xs">
-                    <div className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center shrink-0 text-[10px] font-black text-slate-500">
-                      {(evt.event_type || '?').substring(0,2).toUpperCase()}
-                    </div>
-                    <div className="flex-1">
-                      <div className="font-bold text-slate-700 flex items-center justify-between">
-                        <span>{evt.event_type}</span>
-                        <span className="text-[10px] text-slate-400">{new Date(evt.timestamp).toLocaleString()}</span>
+                {historyEvents.map((evt, idx) => {
+                  const when = evt.edited_at || evt.timestamp || evt.created_at;
+                  const actor = evt.edited_by || evt.worker_name || evt.user_name;
+                  return (
+                    <div key={idx} className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex items-start gap-3 text-xs">
+                      <div className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center shrink-0 text-[10px] font-black text-slate-500">
+                        {(evt.event_type || 'QT').substring(0,2).toUpperCase()}
                       </div>
-                      {evt.delta && <div className="text-[10px] font-black mt-0.5" style={{ color: '#c8834a' }}>Movement: {evt.delta > 0 ? `+${evt.delta}` : evt.delta}</div>}
-                      {evt.reason && <div className="text-slate-500 mt-0.5">{evt.reason}</div>}
-                      {evt.worker_name && <div className="text-[10px] font-bold text-slate-400 mt-0.5">By: {evt.worker_name}</div>}
+                      <div className="flex-1">
+                        <div className="font-bold text-slate-700 flex items-center justify-between">
+                          <span>{evt.event_type || 'Quantity Edit'}</span>
+                          <span className="text-[10px] text-slate-400">{when ? new Date(when).toLocaleString() : '—'}</span>
+                        </div>
+                        {evt.old_qty != null && evt.new_qty != null && (
+                          <div className="text-[10px] font-black mt-0.5 text-slate-700">
+                            Qty: {evt.old_qty} → {evt.new_qty} {lot.uom || ''}
+                          </div>
+                        )}
+                        {evt.delta && <div className="text-[10px] font-black mt-0.5" style={{ color: '#c8834a' }}>Movement: {evt.delta > 0 ? `+${evt.delta}` : evt.delta}</div>}
+                        {evt.reason && <div className="text-slate-500 mt-0.5">{evt.reason}</div>}
+                        {actor && <div className="text-[10px] font-bold text-slate-400 mt-0.5">By: {actor}</div>}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

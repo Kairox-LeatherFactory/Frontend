@@ -1,11 +1,12 @@
 'use client';
 import { useState, useMemo } from 'react';
-import { CheckCircle2, Loader2, PackagePlus, Boxes } from 'lucide-react';
+import { CheckCircle2, Loader2, PackagePlus, Boxes, ChevronDown } from 'lucide-react';
 import {
   useGetMaterialSpecQuery,
   useGetMaterialLotsQuery,
   useLazyGetMaterialLotsQuery,
-  useCreateMaterialArrivalMutation
+  useCreateMaterialArrivalMutation,
+  useGetSuppliersQuery,
 } from '@/store/slices/materialApiSlice';
 import { errMsg, SelectableFilterCombobox, CategoryPicker } from './shared';
 
@@ -20,6 +21,7 @@ export function AddMaterialScreen({ showToast, onSuccess, onDuplicate }) {
   const [attrs, setAttrs] = useState({});
   const [supplierId, setSupplierId] = useState('');
   const [supplierName, setSupplierName] = useState('');
+  const [unitPrice, setUnitPrice] = useState('');
 
   // Sheets are entered later on the Arrivals screen — only the count is captured here
   const [totalSheetsCount, setTotalSheetsCount] = useState('');
@@ -28,6 +30,7 @@ export function AddMaterialScreen({ showToast, onSuccess, onDuplicate }) {
   const [result, setResult] = useState(null);
 
   const { data: spec } = useGetMaterialSpecQuery({ category, subtype }, { skip: !category });
+  const { data: suppliers = [] } = useGetSuppliersQuery();
   const { data: lotsRes } = useGetMaterialLotsQuery({ category, subtype: subtype || undefined }, { skip: !category });
   const availableLots = useMemo(() => lotsRes?.lots || [], [lotsRes]);
 
@@ -106,7 +109,9 @@ export function AddMaterialScreen({ showToast, onSuccess, onDuplicate }) {
         thickness: attrs.thickness || null,
         size: attrs.size || null,
         supplier_id: supplierId || null,
+        supplier_name: supplierName || null,
         supplier_order_id: null,
+        unit_price: unitPrice !== '' && !Number.isNaN(parseFloat(unitPrice)) ? parseFloat(unitPrice) : null,
         note: attrs.note || null,
       };
       if (isLeather && totalSheetsCount) {
@@ -182,6 +187,7 @@ export function AddMaterialScreen({ showToast, onSuccess, onDuplicate }) {
               setAttrs({});
               setSupplierId('');
               setSupplierName('');
+              setUnitPrice('');
               setTotalSheetsCount('');
             }}
             className="h-11 px-6 rounded-2xl font-black text-xs uppercase bg-slate-100 text-slate-700 hover:bg-slate-200 transition-all cursor-pointer"
@@ -323,23 +329,41 @@ export function AddMaterialScreen({ showToast, onSuccess, onDuplicate }) {
                 </div>
               )}
 
-              <div>
-                <label className="text-xs font-bold text-slate-500 block mb-1">Supplier ID (optional)</label>
-                <input
-                  value={supplierId}
-                  onChange={(e) => setSupplierId(e.target.value)}
-                  placeholder="leave blank if unknown"
-                  className="w-full h-10 px-3.5 border rounded-xl text-xs font-bold bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20"
-                  style={{ borderColor: 'rgba(200,131,74,0.2)' }}
-                />
+              <div className="sm:col-span-2">
+                <label className="text-xs font-bold text-slate-500 block mb-1">Supplier (optional)</label>
+                <div className="relative">
+                  <select
+                    value={supplierId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      const found = suppliers.find((s) => String(s.id || s.supplier_id) === id);
+                      setSupplierId(id);
+                      setSupplierName(found?.name || '');
+                    }}
+                    className="w-full h-10 pl-3.5 pr-9 border rounded-xl text-xs font-bold bg-white appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                    style={{ borderColor: 'rgba(200,131,74,0.2)' }}
+                  >
+                    <option value="">— Select Supplier —</option>
+                    {suppliers.map((s) => {
+                      const id = s.id || s.supplier_id;
+                      return <option key={id} value={id}>{s.name}</option>;
+                    })}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                </div>
               </div>
 
-              <div>
-                <label className="text-xs font-bold text-slate-500 block mb-1">Supplier Name (optional)</label>
+              <div className="sm:col-span-2">
+                <label className="text-xs font-bold text-slate-500 block mb-1">
+                  Unit Price (₹ per {spec?.uom || 'unit'}) <span className="font-semibold text-slate-400">(optional)</span>
+                </label>
                 <input
-                  value={supplierName}
-                  onChange={(e) => setSupplierName(e.target.value)}
-                  placeholder="e.g. Kanpur Leather Works"
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={unitPrice}
+                  onChange={(e) => setUnitPrice(e.target.value)}
+                  placeholder={`e.g. 120 per ${spec?.uom || 'unit'}`}
                   className="w-full h-10 px-3.5 border rounded-xl text-xs font-bold bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                   style={{ borderColor: 'rgba(200,131,74,0.2)' }}
                 />

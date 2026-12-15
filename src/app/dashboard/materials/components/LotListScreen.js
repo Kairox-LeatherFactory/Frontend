@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, useEffectEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, Loader2, ChevronRight, Trash2, Pencil } from 'lucide-react';
-import { useGetMaterialSpecQuery, useGetMaterialLotsQuery, useLazyGetMaterialLotsQuery, useLazyGetMaterialLotQuery, useRetireMaterialLotMutation }
+import { useGetMaterialSpecQuery, useGetMaterialLotsQuery, useLazyGetMaterialLotsQuery, useLazyGetMaterialLotQuery, useRetireMaterialLotMutation, useGetSuppliersQuery }
  from '@/store/slices/materialApiSlice';
 import { errMsg, MultiSelectFilterCombobox, CATEGORY_SUBTYPES } from './shared';
 
@@ -13,6 +13,11 @@ const [triggerGetLots] = useLazyGetMaterialLotsQuery(); // For load() list
 const [triggerGetLot] = useLazyGetMaterialLotQuery();   // For openDetail() click
 const [retireMaterialLot, { isLoading: isRetiring }] = useRetireMaterialLotMutation();
 const [retireTargetLot, setRetireTargetLot] = useState(null);
+const { data: suppliers = [] } = useGetSuppliersQuery();
+const supplierMap = useMemo(
+  () => new Map(suppliers.map((s) => [String(s.id || s.supplier_id), s.name])),
+  [suppliers]
+);
 
     const [category, setCategory] = useState('LEATHER');
   const [subtype, setSubtype] = useState('');
@@ -315,7 +320,9 @@ const [retireTargetLot, setRetireTargetLot] = useState(null);
               {showSheets && <th className="p-3.5 text-right">Sheets</th>}
               <th className="p-3.5 text-right">Stocks</th>
               <th className="p-3.5 text-right">Ready to Use</th>
-              <th className="p-3.5 text-right">{category === 'LEATHER' ? 'DCM Price' : 'Price'}</th>
+              <th className="p-3.5 text-right">{category === 'LEATHER' ? 'Unit Price (₹/dcm)' : 'Unit Price'}</th>
+              <th className="p-3.5 text-right">Total Value</th>
+              <th className="p-3.5">Supplier</th>
               <th className="p-3.5">Date</th>
               <th className="p-3.5"></th>
             </tr>
@@ -333,7 +340,22 @@ const [retireTargetLot, setRetireTargetLot] = useState(null);
                 <td className="p-3.5 text-slate-600 font-bold">{l.colour}</td>
                 <td className="p-3.5 text-slate-500 font-medium">{l.thickness || l.size || '—'}</td>
                 {showSheets && <td className="p-3.5 text-right font-bold text-slate-700">{l.sheets_arrived ?? 0}</td>}
-                <td className="p-3.5 text-right font-bold text-slate-700">{l.on_hand.toFixed(1)} {l.uom}</td>
+                <td className="p-3.5 text-right font-bold text-slate-700">
+                  <div>{l.on_hand.toFixed(1)} {l.uom}</div>
+                  {(l.last_edited_at || l.quantity_edited_at || l.last_adjusted_at) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openDetail(l.lot_id);
+                      }}
+                      className="block ml-auto text-[10px] font-semibold text-[#a86022] hover:underline mt-0.5 cursor-pointer"
+                      title="Click to view quantity edit history"
+                    >
+                      Last edited: {new Date(l.last_edited_at || l.quantity_edited_at || l.last_adjusted_at).toLocaleDateString('en-GB')}
+                    </button>
+                  )}
+                </td>
                 <td className="p-3.5 text-right">
                   {l.available === 0 ? (
                     <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase text-red-700 bg-red-50 border border-red-200">
@@ -347,6 +369,16 @@ const [retireTargetLot, setRetireTargetLot] = useState(null);
                 </td>
                 <td className="p-3.5 text-right font-bold text-slate-700">
                   {lotPriceOf(l) != null ? `₹${Number(lotPriceOf(l)).toLocaleString(undefined, { maximumFractionDigits: 2 })}` : '—'}
+                </td>
+                <td className="p-3.5 text-right font-black text-emerald-700">
+                  {(() => {
+                    const price = lotPriceOf(l);
+                    const totalVal = l.total_value != null ? l.total_value : (price != null ? Number(l.on_hand || 0) * Number(price) : null);
+                    return totalVal != null ? `₹${Number(totalVal).toLocaleString(undefined, { maximumFractionDigits: 2 })}` : '—';
+                  })()}
+                </td>
+                <td className="p-3.5 text-slate-600 font-bold">
+                  {l.supplier_name || supplierMap.get(String(l.supplier_id || '')) || '—'}
                 </td>
                 <td className="p-3.5 text-slate-500 font-medium whitespace-nowrap">
                   {lotDateOf(l) ? new Date(lotDateOf(l)).toLocaleDateString('en-GB') : '—'}
