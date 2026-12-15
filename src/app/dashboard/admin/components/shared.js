@@ -1,8 +1,11 @@
 'use client';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Barcode, Printer, X,ShieldCheck } from 'lucide-react';
 import JsBarcode from 'jsbarcode';
+
+// No-op subscription for useSyncExternalStore-based "mounted" flags.
+const subscribeNoop = () => () => {};
 // ─── Shared styled input ─────────────────────────────────────────────────────
 export function Field({ label, children, hint }) {
   return (
@@ -37,7 +40,6 @@ export function AdminSelect({ value, options, onChange, placeholder }) {
       window.removeEventListener('scroll', updateRect, true);
       window.removeEventListener('resize', updateRect);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   useEffect(() => {
@@ -99,12 +101,9 @@ export const ROLE_COLORS = {
 
 export function EmployeeIdCardModal({ employee, onClose }) {
   const svgRef = useRef(null);
-  const [mounted, setMounted] = useState(false);
+  // false on the server / during hydration, true once on the client.
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const barcodeCode = employee?.employee_barcode || `EMP-${String(employee?.id || '000000').padStart(6, '0')}`;
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   useEffect(() => {
     if (mounted && svgRef.current && barcodeCode) {

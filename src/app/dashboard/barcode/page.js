@@ -277,7 +277,7 @@ export default function BarcodeManagementPage() {
   const generateMaterialLots = useCallback((lots) => {
     const alreadyGenCodes = new Set(materialStore.generated.map((r) => r.pieceCode));
     const alreadyGenLotIds = new Set(materialStore.generated.map((r) => r.lotId).filter(Boolean));
-    const pending = lots.filter((l) => !alreadyGenCodes.has(l.barcode) && !alreadyGenLotIds.has(l.lot_id || l.id));
+    const pending = lots.filter((l) => !alreadyGenCodes.has(l.code || l.barcode) && !alreadyGenLotIds.has(l.lot_id || l.id));
     if (pending.length === 0) {
       showToast(`${lots.length === 1 ? 'This material lot' : 'These material lots'} already ${lots.length === 1 ? 'has' : 'have'} a barcode queued!`, 'info');
       return;
@@ -286,7 +286,7 @@ export default function BarcodeManagementPage() {
     const newRecords = pending.map((lot, idx) => {
       const baseId = lot.lot_id || lot.id || String(Date.now() + idx);
       return {
-        pieceCode: lot.barcode || `LOT-${(lot.category || 'MAT').slice(0, 3)}-${String(baseId).slice(0, 8).toUpperCase()}`,
+        pieceCode: lot.code || lot.barcode || `LOT-${(lot.category || 'MAT').slice(0, 3)}-${String(baseId).slice(0, 8).toUpperCase()}`,
         orderId: lot.category || 'MATERIAL',
       client: `${lot.category || 'MATERIAL'}${lot.subtype ? ` / ${lot.subtype}` : ''}`,
       style: lot.article || 'Unnamed Article',

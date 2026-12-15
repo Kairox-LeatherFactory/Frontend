@@ -73,7 +73,7 @@ export default function MaterialGenerationTab({
       list = list.filter((m) =>
         (m.article || '').toLowerCase().includes(q) ||
         (m.colour || '').toLowerCase().includes(q) ||
-        (m.barcode || '').toLowerCase().includes(q) ||
+        (m.code || m.barcode || '').toLowerCase().includes(q) ||
         (m.lot_id || '').toLowerCase().includes(q) ||
         (m.subtype || '').toLowerCase().includes(q) ||
         (m.supplier_name || m.supplier_id || '').toLowerCase().includes(q)
@@ -100,7 +100,7 @@ export default function MaterialGenerationTab({
   const selectAllVisible = () => setSelectedIds((prev) => {
     const next = new Set(prev);
     filteredMaterials.forEach((m) => {
-      const key = m.lot_id || m.barcode;
+      const key = m.lot_id || m.code || m.barcode;
       if (key) next.add(key);
     });
     return next;
@@ -110,7 +110,7 @@ export default function MaterialGenerationTab({
 
   const handleGenerateClick = () => {
     const chosen = (materials || []).filter((m) => {
-      const uniqueKey = m.lot_id || m.barcode || m.id || `${m.category}-${m.article}`;
+      const uniqueKey = m.lot_id || m.code || m.barcode || m.id || `${m.category}-${m.article}`;
       return selectedIds.has(uniqueKey);
     });
     onGenerateSelected(chosen);

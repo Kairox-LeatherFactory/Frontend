@@ -177,7 +177,7 @@ export default function ManualDoorForm({
                       })
                     ) : (
                       <div className="p-4 text-center text-xs font-bold text-slate-400">
-                        No workers match "{workerSearchQuery}"
+                        No workers match &quot;{workerSearchQuery}&quot;
                       </div>
                     )}
                   </div>
@@ -421,7 +421,7 @@ export default function ManualDoorForm({
                       </>
                     ) : (
                       <div className="p-4 text-center text-xs font-bold text-slate-400">
-                        No SKU matches "{skuSearchQuery}"
+                        No SKU matches &quot;{skuSearchQuery}&quot;
                       </div>
                     )}
                   </div>

@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, useEffectEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, Loader2, ChevronRight, Trash2, Pencil } from 'lucide-react';
 import { useGetMaterialSpecQuery, useGetMaterialLotsQuery, useLazyGetMaterialLotsQuery, useLazyGetMaterialLotQuery, useRetireMaterialLotMutation }
@@ -87,9 +87,13 @@ const [retireTargetLot, setRetireTargetLot] = useState(null);
     [filteredLots, visibleCount]
   );
 
-  useEffect(() => {
+  // Back to the first PER_PAGE rows whenever filters/category/subtype change
+  // (adjusted during render instead of in an effect).
+  const [visibleFor, setVisibleFor] = useState({ filters, category, subtype });
+  if (visibleFor.filters !== filters || visibleFor.category !== category || visibleFor.subtype !== subtype) {
+    setVisibleFor({ filters, category, subtype });
     setVisibleCount(PER_PAGE);
-  }, [filters, category, subtype]);
+  }
   const getFilterOptions = (field) => {
     if (!hasActiveFilters && Array.isArray(serverOptions?.[field]) && serverOptions[field].length > 0) {
       return [...serverOptions[field]].sort().map((v) => ({ value: String(v), label: String(v) }));
@@ -118,52 +122,71 @@ const [retireTargetLot, setRetireTargetLot] = useState(null);
     return [];
   };
 
-  const loadPage = useCallback(async (pageNum = 1) => {
+  // Fires the request for one page; state is only touched once it settles.
+  const fetchPage = useCallback((pageNum) => {
+    const params = {
+      category,
+      subtype: subtype || undefined,
+      limit: PER_PAGE,
+      offset: (pageNum - 1) * PER_PAGE,
+    };
+    Object.keys(params).forEach((k) => { if (params[k] === undefined || params[k] === '') delete params[k]; });
+    return triggerGetLots(params).unwrap()
+      .then((res) => {
+        if (res?.options) setServerOptions(res.options);
+        const items = res?.lots || res?.items || [];
+        const total = typeof res?.total === 'number'
+          ? res.total
+          : (typeof res?.count === 'number' && !res?.has_more && pageNum === 1 && items.length < PER_PAGE ? res.count : null);
+        setTotalServerLots(total);
+        setHasMoreServerFlag(Boolean(res?.has_more));
+        setPage(pageNum);
+        if (pageNum === 1) {
+          setVisibleCount(PER_PAGE);
+          setLots(items);
+        } else {
+          setLots((prev) => {
+            const seen = new Set(prev.map((l) => l.lot_id));
+            const next = [...prev];
+            for (const l of items) {
+              if (!seen.has(l.lot_id)) {
+                seen.add(l.lot_id);
+                next.push(l);
+              }
+            }
+            return next;
+          });
+        }
+      })
+      .catch((e) => { showToast(errMsg(e), 'error'); })
+      .finally(() => {
+        setLoading(false);
+        setLoadingMore(false);
+      });
+  }, [category, subtype, showToast, triggerGetLots]);
+
+  const loadPage = useCallback((pageNum = 1) => {
     if (!category) return;
     if (pageNum === 1) setLoading(true);
     else setLoadingMore(true);
-    try {
-      const params = {
-        category,
-        subtype: subtype || undefined,
-        limit: PER_PAGE,
-        offset: (pageNum - 1) * PER_PAGE,
-      };
-      Object.keys(params).forEach((k) => { if (params[k] === undefined || params[k] === '') delete params[k]; });
-      const res = await triggerGetLots(params).unwrap();
-      if (res?.options) setServerOptions(res.options);
-      const items = res?.lots || res?.items || [];
-      const total = typeof res?.total === 'number'
-        ? res.total
-        : (typeof res?.count === 'number' && !res?.has_more && pageNum === 1 && items.length < PER_PAGE ? res.count : null);
-      setTotalServerLots(total);
-      setHasMoreServerFlag(Boolean(res?.has_more));
-      setPage(pageNum);
-      if (pageNum === 1) {
-        setVisibleCount(PER_PAGE);
-        setLots(items);
-      } else {
-        setLots((prev) => {
-          const seen = new Set(prev.map((l) => l.lot_id));
-          const next = [...prev];
-          for (const l of items) {
-            if (!seen.has(l.lot_id)) {
-              seen.add(l.lot_id);
-              next.push(l);
-            }
-          }
-          return next;
-        });
-      }
-    } catch (e) { showToast(errMsg(e), 'error'); } finally {
-      setLoading(false);
-      setLoadingMore(false);
-    }
-  }, [category, subtype, showToast, triggerGetLots]);
+    return fetchPage(pageNum);
+  }, [category, fetchPage]);
 
   const load = useCallback(() => loadPage(1), [loadPage]);
 
-  useEffect(() => { loadPage(1); }, [category, subtype]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Load page 1 on mount and whenever category/subtype change. The spinner is
+  // switched on during render (below) so the effect itself only fetches.
+  const [listFor, setListFor] = useState(null);
+  if (!listFor || listFor.category !== category || listFor.subtype !== subtype) {
+    setListFor({ category, subtype });
+    if (category) setLoading(true);
+  }
+  const loadFirstPage = useEffectEvent(() => {
+    if (category) fetchPage(1);
+  });
+  useEffect(() => {
+    loadFirstPage();
+  }, [category, subtype]);
 
   useEffect(() => {
     if (!hasMore || loading || loadingMore) return;

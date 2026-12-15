@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useGetAttendanceTodayQuery, useGetEmployeesQuery, useGetEmployeesPageQuery, useUpdateAttendanceMutation } from '@/store/slices/attendanceApiSlice';
 import {
   CheckCircle2, AlertTriangle, AlertCircle, Activity,
@@ -10,6 +10,8 @@ import SpotlightCard from '@/components/SpotlightCard';
 import { motion, AnimatePresence } from 'framer-motion';
 import { createPortal } from 'react-dom';
 
+// No-op subscription for useSyncExternalStore-based "mounted" flags.
+const subscribeNoop = () => () => {};
 
 export const CameraScanner = ({ onScan, onClose }) => {
   useEffect(() => {
@@ -142,10 +144,8 @@ export function Badge({ label, type }) {
 }
 
 export function AlertBanner({ type, message, onClose }) {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  // false on the server / during hydration, true once on the client.
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
 
   if (!mounted) return null;
   const styles = {
@@ -234,22 +234,27 @@ export function EmployeesListView({ workers = [] }) {
     skip: !isSearching,
   });
 
-  useEffect(() => {
+  // Merge each fetched page into loadedWorkers whenever the page data or the
+  // page number changes (adjust-state-during-render instead of an effect).
+  const [syncedPage, setSyncedPage] = useState({ data: undefined, page });
+  if (empPageData !== syncedPage.data || page !== syncedPage.page) {
+    setSyncedPage({ data: empPageData, page });
     const items = empPageData?.items;
-    if (!Array.isArray(items)) return;
-    setLoadedWorkers((prev) => {
-      if (page === 1) return items;
-      const seen = new Set(prev.map((w) => w.id));
-      const next = [...prev];
-      for (const w of items) {
-        if (!seen.has(w.id)) {
-          seen.add(w.id);
-          next.push(w);
+    if (Array.isArray(items)) {
+      setLoadedWorkers((prev) => {
+        if (page === 1) return items;
+        const seen = new Set(prev.map((w) => w.id));
+        const next = [...prev];
+        for (const w of items) {
+          if (!seen.has(w.id)) {
+            seen.add(w.id);
+            next.push(w);
+          }
         }
-      }
-      return next;
-    });
-  }, [empPageData, page]);
+        return next;
+      });
+    }
+  }
 
   const workerList = useMemo(
     () => (isSearching
@@ -267,10 +272,6 @@ export function EmployeesListView({ workers = [] }) {
       String(w?.phone || '').toLowerCase().includes(q)
     );
   }, [workerList, search]);
-
-  useEffect(() => {
-    setVisibleCount(PER_PAGE);
-  }, [search]);
 
   const totalWorkers = isSearching ? filteredWorkers.length : (empPageData?.total ?? workerList.length);
   const hasMoreServer = !isSearching && totalWorkers > 0 && loadedWorkers.length < totalWorkers && (empPageData?.has_more !== false);
@@ -312,7 +313,7 @@ export function EmployeesListView({ workers = [] }) {
           </h3>
           <div className="relative w-full sm:w-64">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input type="text" placeholder="Search by name, ID or phone..." value={search} onChange={(e) => setSearch(e.target.value)}
+            <input type="text" placeholder="Search by name, ID or phone..." value={search} onChange={(e) => { setSearch(e.target.value); setVisibleCount(PER_PAGE); }}
               className="w-full h-10 pl-9 pr-3 rounded-xl text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-[#c8834a]/30"
               style={{ background: '#faf6f0', border: '1px solid rgba(200,131,74,0.2)', color: '#2d1f0e' }} />
           </div>
@@ -408,7 +409,7 @@ export function AttendanceHistoryView({ workers = [], userRole }) {
     <div className="space-y-6">
       <SpotlightCard className="p-6 bg-white shadow-xl rounded-3xl" style={{ border: '1px solid rgba(200,131,74,0.15)' }} spotlightColor="rgba(200,131,74,0.06)">
         <h3 className="text-lg font-extrabold pb-4 flex items-center gap-2 mb-4" style={{ borderBottom: '1px solid rgba(200,131,74,0.1)', color: '#2d1f0e' }}>
-          <CalendarDays className="w-5 h-5" style={{ color: '#c8834a' }} /> Today's Roster {loading && <span className="text-xs text-slate-400 animate-pulse">(Updating...)</span>}
+          <CalendarDays className="w-5 h-5" style={{ color: '#c8834a' }} /> Today&apos;s Roster {loading && <span className="text-xs text-slate-400 animate-pulse">(Updating...)</span>}
         </h3>
 
         <div className="overflow-x-auto">
