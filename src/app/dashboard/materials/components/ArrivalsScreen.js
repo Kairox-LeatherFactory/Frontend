@@ -877,10 +877,7 @@ function ArrivalInspectionDetail({ arrival, onBack, showToast }) {
           <ArrowLeft className="w-4 h-4" /> Back to Arrivals
         </button>
 
-        <div className="text-right">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Receipt ID</span>
-          <span className="font-mono text-xs font-bold text-slate-800">{receiptId}</span>
-        </div>
+        
       </div>
 
       {/* Fields (Article, Colour, Thickness, Supplier) - NO TOP DCM FIELD */}

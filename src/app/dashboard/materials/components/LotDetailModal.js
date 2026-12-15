@@ -2,11 +2,16 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Lock, Pencil, Loader2, PackagePlus, Trash2 } from 'lucide-react';
-import { usePatchMaterialLotMutation, useRetireMaterialLotMutation, useGetMaterialLotHistoryQuery, useGetSuppliersQuery }
- from '@/store/slices/materialApiSlice';
 import { errMsg, Tile } from './shared';
+import { usePatchMaterialLotMutation, useAdjustMaterialLotMutation, useRetireMaterialLotMutation, useGetMaterialLotHistoryQuery, useGetSuppliersQuery }
+ from '@/store/slices/materialApiSlice';
 export function LotDetail({lot, initialEditing = false, onClose, onChanged, showToast, canEdit, canAdjust, onReceive }) {
-   const [patchMaterialLot] = usePatchMaterialLotMutation();
+    const [adjustMaterialLot] = useAdjustMaterialLotMutation();
+  const [editingQty, setEditingQty] = useState(false);
+  const [newQty, setNewQty] = useState(String(lot.on_hand ?? ''));
+  const [qtyReason, setQtyReason] = useState('');
+  const [adjustingQty, setAdjustingQty] = useState(false); 
+  const [patchMaterialLot] = usePatchMaterialLotMutation();
   const [retireMaterialLot] = useRetireMaterialLotMutation();
 
   const { data: historyRes, isLoading: historyLoading } = useGetMaterialLotHistoryQuery(lot?.lot_id, { skip: !lot?.lot_id });
@@ -30,10 +35,11 @@ export function LotDetail({lot, initialEditing = false, onClose, onChanged, show
   const [confirmRetire, setConfirmRetire] = useState(false);
   const [retiring, setRetiring] = useState(false);
 
-  useEffect(() => {
-    setForm(Object.fromEntries((lot.editable_fields || []).map((f) => [f, lot[f] ?? ''])));
-    setEditing(Boolean(initialEditing)); setConfirmRetire(false);
-  }, [lot.lot_id, initialEditing]); // eslint-disable-line react-hooks/exhaustive-deps
+useEffect(() => {
+  setForm(Object.fromEntries((lot.editable_fields || []).map((f) => [f, lot[f] ?? ''])));
+  setEditing(Boolean(initialEditing)); setConfirmRetire(false);
+  setNewQty(String(lot.on_hand ?? '')); setEditingQty(false); setQtyReason('');
+}, [lot.lot_id, lot.on_hand, initialEditing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSave = async () => {
     setSaving(true);
@@ -45,7 +51,40 @@ export function LotDetail({lot, initialEditing = false, onClose, onChanged, show
       onChanged();
     } catch (e) { showToast(errMsg(e), 'error'); } finally { setSaving(false); }
   };
-
+  const handleAdjustQty = async () => {
+    const parsed = parseFloat(newQty);
+    const usedQty = Number(lot.used || 0);
+    const currentQty = Number(lot.on_hand || 0);
+    if (Number.isNaN(parsed) || parsed < 0) {
+      showToast('Quantity cannot be negative.', 'error');
+      return;
+    }
+    if (parsed < usedQty) {
+      showToast(`Quantity cannot be below already used/issued (${usedQty} ${lot.uom || ''}).`, 'error');
+      return;
+    }
+    const delta = Number((parsed - currentQty).toFixed(3));
+    if (delta === 0) {
+      setEditingQty(false);
+      return;
+    }
+    setAdjustingQty(true);
+    try {
+      await adjustMaterialLot({
+        lotId: lot.lot_id,
+        delta,
+        reason: qtyReason.trim() || 'Manual quantity adjustment',
+      }).unwrap();
+      showToast('Lot quantity updated.', 'success');
+      setEditingQty(false);
+      setQtyReason('');
+      onChanged();
+    } catch (e) {
+      showToast(errMsg(e), 'error');
+    } finally {
+      setAdjustingQty(false);
+    }
+  };
   const handleRetire = async () => {
     setRetiring(true);
     try {
@@ -89,7 +128,56 @@ export function LotDetail({lot, initialEditing = false, onClose, onChanged, show
           <div className="text-xs font-bold text-slate-500">
             {lot.category}{lot.subtype ? ` / ${lot.subtype}` : ''}{lot.thickness ? ` · ${lot.thickness}` : ''}{lot.size ? ` · ${lot.size}` : ''}
           </div>
-
+          {lot.is_active && canAdjust && (
+            <div className="p-3 rounded-xl bg-slate-50 border space-y-2" style={{ borderColor: 'rgba(200,131,74,0.15)' }}>
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Quantity Adjustment</span>
+                {!editingQty && (
+                  <button onClick={() => { setNewQty(String(lot.on_hand ?? '')); setEditingQty(true); }} className="text-[10px] font-black uppercase flex items-center gap-1" style={{ color: '#c8834a' }}>
+                    <Pencil className="w-3 h-3" /> Edit Quantity
+                  </button>
+                )}
+              </div>
+              {editingQty ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold text-slate-400 w-24 shrink-0">New Qty ({lot.uom})</span>
+                    <input
+                      type="number"
+                      step="any"
+                      min={lot.used || 0}
+                      value={newQty}
+                      onChange={(e) => setNewQty(e.target.value)}
+                      className="flex-1 h-8 px-2 border rounded-lg text-xs font-bold bg-white"
+                      style={{ borderColor: 'rgba(200,131,74,0.2)' }}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold text-slate-400 w-24 shrink-0">Reason</span>
+                    <input
+                      type="text"
+                      placeholder="Optional adjustment reason"
+                      value={qtyReason}
+                      onChange={(e) => setQtyReason(e.target.value)}
+                      className="flex-1 h-8 px-2 border rounded-lg text-xs font-bold bg-white"
+                      style={{ borderColor: 'rgba(200,131,74,0.2)' }}
+                    />
+                  </div>
+                  <div className="text-[10px] font-semibold text-slate-400">
+                    Min allowed: {lot.used ?? 0} {lot.uom} (already used/issued)
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <button onClick={handleAdjustQty} disabled={adjustingQty} className="h-8 px-4 rounded-lg font-black text-[10px] uppercase text-white disabled:opacity-50" style={{ background: '#c8834a' }}>
+                      {adjustingQty ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Save Quantity'}
+                    </button>
+                    <button onClick={() => setEditingQty(false)} className="h-8 px-4 rounded-lg font-black text-[10px] uppercase text-slate-500 bg-slate-100">Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs font-bold text-slate-600">Current In Factory: {lot.on_hand} {lot.uom}</div>
+              )}
+            </div>
+          )}
           {lot.is_active && canEdit && (
             <div className="p-3 rounded-xl bg-slate-50 border space-y-2" style={{ borderColor: 'rgba(200,131,74,0.15)' }}>
               <div className="flex items-center justify-between">

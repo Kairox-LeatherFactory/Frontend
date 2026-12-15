@@ -70,7 +70,7 @@ export const materialApiSlice = apiSlice.injectEndpoints({
                 url: `/api/v1/materials/lots/${encodeURIComponent(lotId)}`,
                 method: 'DELETE',
             }),
-            invalidatesTags: ['MaterialLot', 'MaterialStock'],
+            invalidatesTags: ['MaterialLot', 'MaterialStock','MaterialArrival'],
         }),
 
         // POST /api/v1/materials/receive
