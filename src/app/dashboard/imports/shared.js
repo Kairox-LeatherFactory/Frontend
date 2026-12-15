@@ -11,6 +11,7 @@ import {
   Plus
 } from 'lucide-react';
 import { usePatchBreakdownSkuMutation, useDeleteBreakdownSkuMutation } from '@/store/slices/importsApiSlice';
+import ScreenSafeSelect from '../entry/AccessorySection/ScreenSafeSelect';
 import {
   useGetStyleMaterialSpecQuery,
   useAddStyleMaterialSpecLineMutation,
@@ -389,19 +390,20 @@ export function SkuRow({ sku, styleId, editable, onSaved, onDeleted, token, show
                   <label className="text-[10px] font-black uppercase text-slate-500 block mb-1">
                     Pick Stock Lot <span className="normal-case text-slate-400">(optional)</span>
                   </label>
-                  <select
+                  <ScreenSafeSelect
                     value={selectedLotPick}
-                    onChange={(e) => handleLotPick(e.target.value)}
-                    disabled={lotsLoading}
-                    className="w-full h-9 px-2.5 bg-white border border-slate-200 rounded-xl font-bold text-xs outline-none focus:border-[#c8834a] truncate"
-                  >
-                    <option value="__custom__">— Manual / Custom Article —</option>
-                    {lots.map((l) => (
-                      <option key={l.lot_id} value={l.lot_id}>
-                        {l.article} {l.colour ? `(${l.colour})` : ''} {l.size ? `[${l.size}]` : ''} — {l.available ?? l.on_hand} {l.uom}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => handleLotPick(val)}
+                    placeholder={lotsLoading ? 'Loading lots…' : '— Manual / Custom Article —'}
+                    emptyLabel="No matching stock lots"
+                    className="w-full h-9 px-2.5 bg-white border border-slate-200 rounded-xl font-bold text-xs outline-none focus:border-[#c8834a]"
+                    options={[
+                      { value: '__custom__', label: '— Manual / Custom Article —' },
+                      ...lots.map((l) => ({
+                        value: l.lot_id,
+                        label: `${l.barcode ? `${l.barcode} · ` : ''}${l.article}${l.colour ? ` (${l.colour})` : ''}${l.size ? ` [${l.size}]` : ''} — ${l.available ?? l.on_hand} ${l.uom}`,
+                      })),
+                    ]}
+                  />
                 </div>
 
                 {/* Article */}

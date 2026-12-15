@@ -72,6 +72,11 @@ export default function BarcodeDoorSection({
   const { data: workers = [] } = useGetEmployeesQuery();
   const { allowedOperations, isFullAccess, isStageAllowedForRole } =
     useRoleAccess();
+    useEffect(() => {
+  if (!isFullAccess && allowedOperations.length > 0 && !allowedOperations.includes(barcodeStage)) {
+    setBarcodeStage(allowedOperations[0]);
+  }
+}, [isFullAccess, allowedOperations, barcodeStage, setBarcodeStage]);
   const [barcodeSkuInput, setBarcodeSkuInput] = useState("");
   const [barcodeSkuVerifying, setBarcodeSkuVerifying] = useState(false);
   const [barcodeDcmConfirmed, setBarcodeDcmConfirmed] = useState(false);

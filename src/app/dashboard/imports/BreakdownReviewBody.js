@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { Toast, StatusBadge, SkuRow } from './shared';
@@ -7,13 +7,14 @@ import { Toast, StatusBadge, SkuRow } from './shared';
 import { 
   useGetBreakdownQuery, 
   useCancelBreakdownStylesMutation,
-  useReleaseBreakdownStylesMutation
+  useReleaseBreakdownStylesMutation,
+  useUploadCostingSheetMutation,
 } from '@/store/slices/importsApiSlice';
 import { StyleAccessoriesPanel } from '../entry/AccessorySection/AccessoriesSpec';
 import {
   Search, Lock, Loader2, Package, CheckCircle2, XCircle, AlertTriangle,
   Trash2, Save, Rocket, Ban, Boxes, RefreshCw, X, Barcode as BarcodeIcon, ArrowLeft,
-  ChevronDown, CheckSquare,
+  ChevronDown, CheckSquare, Upload,
 } from 'lucide-react';
 import { LiningPromptModal, ReleaseResultModal } from './ReleaseModals';
 
@@ -24,6 +25,8 @@ export default function BreakdownReviewBody({ initialOrderNumber = '', onBack, b
 
   const [orderNumberInput, setOrderNumberInput] = useState(initialOrderNumber);
   const [activeOrderNumber, setActiveOrderNumber] = useState(initialOrderNumber);
+  const [styleSearchInput, setStyleSearchInput] = useState('');
+  const [styleSearch, setStyleSearch] = useState('');
   const [selectedStyleIds, setSelectedStyleIds] = useState([]);
   const [expandedStyleIds, setExpandedStyleIds] = useState([]);
   const [releasing, setReleasing] = useState(false);
@@ -42,12 +45,31 @@ export default function BreakdownReviewBody({ initialOrderNumber = '', onBack, b
     setTimeout(() => setToastMsg(null), 3500);
   };
 
+  useEffect(() => {
+    const timer = setTimeout(() => setStyleSearch(styleSearchInput.trim().toLowerCase()), 250);
+    return () => clearTimeout(timer);
+  }, [styleSearchInput]);
+
   const { data: breakdown, isLoading: loading, error } = useGetBreakdownQuery(activeOrderNumber, { 
     skip: !activeOrderNumber 
   });
   
   const [cancelBreakdownStyles] = useCancelBreakdownStylesMutation();
   const [releaseBreakdownStyles] = useReleaseBreakdownStylesMutation();
+  const [uploadCostingSheet, { isLoading: uploadingCosting }] = useUploadCostingSheetMutation();
+  const costingInputRef = useRef(null);
+
+  const handleCostingUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !breakdown?.order_number) return;
+    try {
+      const res = await uploadCostingSheet({ orderNumber: breakdown.order_number, file }).unwrap();
+      showToast(res?.message || 'Costing sheet uploaded and common accessories applied.');
+    } catch (err) {
+      showToast(err?.data?.detail || err?.data?.message || 'Costing sheet upload failed.', 'error');
+    }
+  };
 
   const handleSearch = () => {
     const v = orderNumberInput.trim();
@@ -185,32 +207,98 @@ const result = await cancelBreakdownStyles({ orderNumber: activeOrderNumber, sty
                 {breakdown.totals?.styles} styles ({breakdown.totals?.styles_draft} pending, {breakdown.totals?.styles_released} approved) · {breakdown.totals?.qty_ordered} pcs ordered · {breakdown.totals?.minted_pieces} pieces minted
               </p>
             </div>
-            {canRelease && draftStyles.length > 0 && (
-              <div className="flex items-center gap-2">
+            {canRelease && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={costingInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv,.pdf"
+                  onChange={handleCostingUpload}
+                  className="hidden"
+                />
                 <button
                   type="button"
-                  onClick={selectAllDraft}
-                  disabled={selectedStyleIds.length === draftStyles.length}
-                  className="h-10 px-4 rounded-xl font-black text-[11px] uppercase bg-white border shadow-sm flex items-center gap-1.5 disabled:opacity-40"
-                  style={{ color: '#4a3a2a', borderColor: 'rgba(200,131,74,0.2)' }}
+                  onClick={() => costingInputRef.current?.click()}
+                  disabled={uploadingCosting}
+                  className="h-10 px-4 rounded-xl font-black text-[11px] uppercase text-white shadow-sm flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  style={{ background: '#c8834a' }}
                 >
-                  <CheckSquare className="w-3.5 h-3.5" /> Select All ({draftStyles.length})
+                  {uploadingCosting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  {uploadingCosting ? 'Uploading...' : 'Upload Costing Sheet'}
                 </button>
-                <button
-                  type="button"
-                  onClick={unselectAll}
-                  disabled={selectedStyleIds.length === 0}
-                  className="h-10 px-4 rounded-xl font-black text-[11px] uppercase bg-white border shadow-sm flex items-center gap-1.5 disabled:opacity-40"
-                  style={{ color: '#4a3a2a', borderColor: 'rgba(200,131,74,0.2)' }}
-                >
-                  <XCircle className="w-3.5 h-3.5" /> Unselect All
-                </button>
+                {draftStyles.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={selectAllDraft}
+                      disabled={selectedStyleIds.length === draftStyles.length}
+                      className="h-10 px-4 rounded-xl font-black text-[11px] uppercase bg-white border shadow-sm flex items-center gap-1.5 disabled:opacity-40"
+                      style={{ color: '#4a3a2a', borderColor: 'rgba(200,131,74,0.2)' }}
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" /> Select All ({draftStyles.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={unselectAll}
+                      disabled={selectedStyleIds.length === 0}
+                      className="h-10 px-4 rounded-xl font-black text-[11px] uppercase bg-white border shadow-sm flex items-center gap-1.5 disabled:opacity-40"
+                      style={{ color: '#4a3a2a', borderColor: 'rgba(200,131,74,0.2)' }}
+                    >
+                      <XCircle className="w-3.5 h-3.5" /> Unselect All
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
 
-          {(breakdown.styles || []).map((style) => {
+          {/* ── Style search (debounced) ── */}
+          {(breakdown.styles || []).length > 0 && (
+            <div className="relative">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              <input
+                type="text"
+                value={styleSearchInput}
+                onChange={(e) => setStyleSearchInput(e.target.value)}
+                placeholder="Search by style no. or style name..."
+                className="w-full h-11 pl-11 pr-10 rounded-xl border bg-white text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                style={{ borderColor: 'rgba(200,131,74,0.2)' }}
+              />
+              {styleSearchInput && (
+                <button
+                  type="button"
+                  onClick={() => { setStyleSearchInput(''); setStyleSearch(''); }}
+                  aria-label="Clear style search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {(() => {
+            const visibleStyles = (breakdown.styles || []).filter((style) => {
+              if (!styleSearch) return true;
+              return (
+                (style.style_code || '').toLowerCase().includes(styleSearch) ||
+                (style.style_name || '').toLowerCase().includes(styleSearch) ||
+                (style.article || '').toLowerCase().includes(styleSearch)
+              );
+            });
+            if (visibleStyles.length === 0 && (breakdown.styles || []).length > 0) {
+              return (
+                <div className="bg-white p-8 rounded-2xl border text-center text-sm font-bold text-slate-400" style={{ borderColor: 'rgba(200,131,74,0.15)' }}>
+                  No styles match &quot;{styleSearchInput}&quot;.
+                </div>
+              );
+            }
+            return visibleStyles.map((style) => {
             const isDraft = style.production_status === 'DRAFT';
+            const isReleased = style.production_status === 'RELEASED';
+            const isCancelled = style.production_status === 'CANCELLED';
+            const cuttingStarted = Boolean(style.cutting_started);
+            const canEditStyle = !isCancelled && !cuttingStarted && style.editable !== false && (isDraft || isReleased);
             const isSelected = selectedStyleIds.includes(style.style_id);
             const isExpanded = expandedStyleIds.includes(style.style_id);
             return (
@@ -233,6 +321,11 @@ const result = await cancelBreakdownStyles({ orderNumber: activeOrderNumber, sty
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    {isReleased && !canEditStyle && (
+                      <span className="text-[10px] font-black uppercase text-slate-500 bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-full flex items-center gap-1">
+                        <Lock className="w-3 h-3" /> {cuttingStarted ? 'Cutting Started' : 'Edit Locked'}
+                      </span>
+                    )}
                     {style.minted_pieces > 0 && (
                       <span className="text-[10px] font-black uppercase text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full flex items-center gap-1">
                         <BarcodeIcon className="w-3 h-3" /> {style.minted_pieces} minted
@@ -248,7 +341,7 @@ const result = await cancelBreakdownStyles({ orderNumber: activeOrderNumber, sty
                         key={sku.sku_id}
                         sku={sku}
                         styleId={style.style_id}
-                        editable={isDraft && style.editable !== false}
+                        editable={canEditStyle}
                         token={token}
                         showToast={showToast}
                       />
@@ -256,7 +349,7 @@ const result = await cancelBreakdownStyles({ orderNumber: activeOrderNumber, sty
 
                     <StyleAccessoriesPanel
                       styleId={style.style_id}
-                      canEdit={canRelease && isDraft && style.editable !== false}
+                      canEdit={canRelease && canEditStyle}
                       token={token}
                       showToast={showToast}
                       pieceCount={(style.skus || []).reduce((sum, s) => sum + (Number(s.qty_ordered) || 0), 0) || style.qty_ordered}
@@ -285,7 +378,8 @@ const result = await cancelBreakdownStyles({ orderNumber: activeOrderNumber, sty
                 )}
               </div>
             );
-          })}
+            });
+          })()}
         </div>
       )}
 

@@ -43,6 +43,22 @@ export const importsApiSlice = apiSlice.injectEndpoints({
       
       invalidatesTags: (result, error, { orderNumber }) => [{ type: 'Breakdown', id: orderNumber }],
     }),
+    uploadCostingSheet: builder.mutation({
+      query: ({ orderNumber, file }) => {
+        const formData = new FormData();
+        formData.append('file', file);
+        return {
+          url: `/api/v1/imports/costing/${encodeURIComponent(orderNumber)}`,
+          method: 'POST',
+          body: formData,
+        };
+      },
+      invalidatesTags: (result, error, { orderNumber }) => [
+        { type: 'Breakdown', id: orderNumber },
+        'AccessorySpec',
+        'MaterialLot',
+      ],
+    }),
   }),
   overrideExisting: true,
 });
@@ -53,4 +69,5 @@ export const {
   useDeleteBreakdownSkuMutation,
   useCancelBreakdownStylesMutation,
   useReleaseBreakdownStylesMutation,
+  useUploadCostingSheetMutation,
 } = importsApiSlice;
